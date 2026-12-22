@@ -218,6 +218,13 @@ everyone), read by the app with the signed-in user's details and checked by the 
 - **Rank projects** when capacity is short: hotfixes on any project first, then paying clients by
   nearest release, then internal projects.
 
+### What a session leaves running (decision 152)
+
+A worker stops what it started before it ends: local servers, watchers, browsers, background test runs.
+Nothing may be left to outlive the session, and no step may depend on a process from an earlier session
+still being there. On the machine where the bots run, a guard stops anything left behind in a worktree
+once no session is working there, 30 minutes after it finds it.
+
 ## Keeping it visible
 
 - **Daily digest to the operator:** waiting on the operator, waiting on the owner, waiting on others and for how long, blocked, and
