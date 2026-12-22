@@ -2593,6 +2593,22 @@ class Bmad7Review(SkillsCase):
                 say="workflow.review is 'none'"
             said=self.refused(P,say,f'The independent review is not effective in {P}, so nothing was written there','Files to look at:',str(path))
             os.remove(path);self.init(P)                                         # put right, it goes through
+    def test_an_outer_workspace_root_that_defeats_the_review_stops_the_run(self):
+        # BMAD also reads a `_bmad` root in a folder above the project (a workspace). What it holds counts like any other layer.
+        lens=lambda name,body: f'[[workflow.{name}]]\n{body}\n'
+        cases=[('team review none','bmad-build-auto.toml','[workflow]\nreview = "none"\n',"workflow.review is 'none'"),
+               ('personal review none','bmad-code-review.user.toml','[workflow]\nreview = "none"\n',"workflow.review is 'none'"),
+               ('rule review none','rules.toml','[[rules]]\nmatch = "bmad-*"\n[rules.workflow]\nreview = "none"\n',"workflow.review is 'none'"),
+               ('personal extra lens kept','bmad-build-auto.user.toml',lens('thorough_lenses','id = "theirs"\ninstruction = "also this"'),None)]
+        for index,(name,file,text,say) in enumerate(cases):
+            ws=self.base/f'ws{index}';(ws/'_bmad/custom').mkdir(parents=True);P=self.seven(f'ws{index}/seven');outer=ws/'_bmad/custom'/file;outer.write_text(text)
+            skill='bmad-code-review' if 'code-review' in file else 'bmad-build-auto'
+            self.assertEqual(self.resolved(P,skill)['review']=='none',say is not None,name)   # BMAD itself reads the outer file
+            if say is None:
+                above=_snapshot(ws/'_bmad');self.init(P);flow=self.effective(P,skill)
+                self.assertEqual([l['instruction'] for l in flow['thorough_lenses'] if l['id']=='theirs'],['also this']);self.assertEqual(_snapshot(ws/'_bmad'),above,name);continue
+            above=_snapshot(ws/'_bmad');self.refused(P,say,'Files to look at:',str(outer));self.assertEqual(_snapshot(ws/'_bmad'),above,name)
+            os.remove(outer);self.init(P);self.effective(P,skill);self.assertEqual(_snapshot(ws/'_bmad'),{k:v for k,v in above.items() if not k.endswith(file)},name)
     def test_a_team_file_that_is_not_in_order_is_refused_before_anything_is_written(self):
         block=lambda:'\n'+m.bmad7_block({'quick_lenses':['quick'],'thorough_lenses':[]})
         cases=[('inline list','[workflow]\nquick_lenses = []\n','Write those lists as tables, not inline'),
@@ -2688,7 +2704,8 @@ class AfpProjectSetup(unittest.TestCase):
                       mock.patch.object(self.afp.shutil,'which',lambda name:None)):
             patch.start();self.addCleanup(patch.stop)
     def fake(self,cmd,**kw):
-        cmd=[str(part) for part in cmd];self.calls.append((cmd,kw.get('cwd')));done=lambda rc=0,out='',err='':subprocess.CompletedProcess(cmd,rc,out,err)
+        # A shell string is recorded whole, as one part.
+        cmd=[cmd] if isinstance(cmd,(str,bytes)) else [str(part) for part in cmd];cmd=[part.decode() if isinstance(part,bytes) else part for part in cmd];self.calls.append((cmd,kw.get('cwd')));done=lambda rc=0,out='',err='':subprocess.CompletedProcess(cmd,rc,out,err)
         if cmd[0]=='git': return done(0,str(self.repo)+'\n' if 'rev-parse' in cmd else '')
         if cmd[0]=='node': return done(self.node)
         if cmd[0]=='npx':
@@ -2806,6 +2823,21 @@ class AfpProjectSetup(unittest.TestCase):
         readme=(SOURCE.parent/'README.md').read_text()
         for text in ('bmad.version','bmad.modules','bmad setup','not recorded'): self.assertIn(text,readme)
         self.assertIn('bmad-generation',(SOURCE/'README.md').read_text());self.assertIn('\n151. ',(SOURCE.parent/'DECISIONS-2026-12-16.md').read_text())
+
+    def test_update_install_and_project_setup_run_no_machine_command(self):
+        # Retiring or restoring the machine-wide skill links is only ever a person's explicit command (Story 0c, M7).
+        def boom(*a,**k): raise OSError('no network in a test')
+        away={'HOME':str(self.home),'ORCA_USER_DATA_PATH':str(self.base/'orca-data'),'XDG_CONFIG_HOME':str(self.base/'xdg'),'APPDATA':str(self.base/'appdata')}   # every folder afp can be pointed at stays in the temporary one
+        with mock.patch.dict(os.environ,away),mock.patch.object(self.afp.urllib.request,'urlopen',boom),mock.patch.object(self.afp.shutil,'which',lambda name:f'/usr/bin/{name}'):
+            out=io.StringIO()
+            with mock.patch.object(self.afp.subprocess,'Popen',boom),mock.patch.object(self.afp.subprocess,'check_output',boom),contextlib.redirect_stdout(out),contextlib.redirect_stderr(out):
+                rc=self.afp.cmd_update(argparse_ns(cmd='update'))
+            self.assertEqual(rc,0,out.getvalue());update=list(self.calls);self.calls.clear()
+            self.setting(version='7.2.1');rc,said=self.setup();self.assertEqual(rc,0,said)
+        self.assertTrue([c for c,_ in update if c[-1]=='globals' and c[-2].endswith('manage.py')],update)   # the run did reach the workflow's machine set-up
+        self.assertTrue(self.ran('init'))
+        for cmd,_ in update+self.calls: self.assertFalse([part for part in cmd if 'machine' in part.lower()],cmd)
+        self.calls.clear();self.fake('agentic-flow skills machine retire',shell=True);self.assertTrue([part for cmd,_ in self.calls for part in cmd if 'machine' in part])   # the recorder would show a shell string too
 
 
 def argparse_ns(**kw):
