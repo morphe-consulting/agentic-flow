@@ -111,7 +111,15 @@ afp project setup <path to the repository> --name <Project>
 ```
 
 It adds only what is missing (the workflow's settings, the BMAD skills, hooks, the instruction
-block in `CLAUDE.md` and `AGENTS.md`) and never replaces a file. It reports the repository's BMAD
+block in `CLAUDE.md` and `AGENTS.md`) and never replaces a file. A repository that already has BMAD
+skills of its own gets none of the workflow's added, and nothing in its skill folders is changed or
+removed; the one thing set-up may add there is a relative link in `.agents/skills` (to
+`../../.claude/skills/<name>`) for a real `.claude/skills` skill whose name is free, so Codex sees it. In
+such a repository set-up no longer repoints workflow links after the workflow's checkout moves: one
+that went through `~/.local/share/agentic-flow` keeps working, one that pointed straight at the old
+folder dangles until it is removed (`skills check` names them; the planned `skills own` command will
+remove them). Set-up links no skills where a skill folder (`.claude`, `.claude/skills`, `.agents`,
+`.agents/skills`) is a symlink or is blocked by a file, and says so. It reports the repository's BMAD
 version, proposes a fast-test command for `.agentic/fast-test`, and records the project on this
 machine. It commits nothing: review what it left and open a pull request.
 
@@ -152,6 +160,7 @@ bot needs and how to add them.
 | `agentic-flow init <project>` | Set a repository up for the workflow (what `afp project setup` runs) |
 | `agentic-flow loop <project> --dev claude\|codex` | Add the automated build loop to a repository |
 | `agentic-flow globals` | Set this machine up: session hooks, skills, Codex settings, the commands themselves |
+| `agentic-flow skills check <project>` | Say whether a project carries its own skills and has them committed, so worktrees and clones get them. Changes nothing. exit 0: complete and committed; exit 1: not yet, with the reasons; exit 3: the folder cannot be judged |
 | `agentic-flow test-tier show\|run\|init\|check\|report\|pr` | Decide how much testing a change needs (`show`), run it (`run`, meant for a pre-push hook), or set a repository up for it (`init`) |
 | `agentic-flow qa <output.json> <prompt>` | An independent review in a new read-only session; `qa-file` takes the prompt from a file |
 | `agentic-flow worktree-cleanup` | Show merged working copies that can be removed; `--apply` removes them. Only repositories in your own cleanup list are touched |
