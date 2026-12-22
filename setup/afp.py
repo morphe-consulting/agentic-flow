@@ -17,12 +17,19 @@
     afp overnight on|off|status    let the bots run outside working hours, until the next working day
     afp hours [--apply|--restore]  put the working-hours gate on this machine's automations (dry run by default)
     afp connectors [PROJECT]       walk through each bot's connectors
-    afp workflow ...               the development workflow: init, loop, review, cleanup, models, switch
+    afp workflow ...               the development workflow: init, loop, review, cleanup, models, switch, skills check
     afp uninstall [--purge]        take out the Stop hook and the afp command (--purge: the settings too)
 
 Settings are saved per machine, outside the repository (afp config show prints where). Nothing here
 prints a token or key.
 """
+import sys
+if sys.argv[1:2] == ["workflow"] and "skills" in sys.argv[2:4]:
+    # `skills check` writes nothing, also when the folder it checks is this checkout: no bytecode files
+    # for the modules imported below, nor (through the environment) for the workflow command it runs.
+    import os
+    sys.dont_write_bytecode = True
+    os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 import argparse, getpass, json, os, pathlib, platform, shlex, shutil, subprocess, sys, urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -1084,7 +1091,7 @@ def cmd_workflow(a):
     if args and args[0] == "models":
         return workflow_models(home, refresh="--refresh" in args[1:])
     if not args:
-        say("usage: afp workflow <init|loop|globals|review|review-file|cleanup|switch|models> [arguments]")
+        say("usage: afp workflow <init|loop|globals|review|review-file|cleanup|switch|models|skills> [arguments]")
         say("  init PROJECT [--dev claude|codex]   set a repository up for the workflow")
         say("  loop PROJECT [--dev ...]            add the build loop to a repository")
         say("  globals                             set this machine up (skills, hooks, Codex settings)")
@@ -1092,10 +1099,14 @@ def cmd_workflow(a):
         say("  cleanup [--apply]                   remove merged worktrees on the owner's cleanup list")
         say("  switch [--check|--yes|--undo]       move this machine from an earlier checkout to workflow/")
         say("  models [--refresh]                  which Codex version each tier (astra, sol, luna) means here")
+        say("  skills check PROJECT                whether a project's skills are its own and committed (changes nothing)")
         return 0
     args[0] = WORKFLOW_ALIASES.get(args[0], args[0])
+    if args[0] == "skills" and kind == "earlier":
+        # The earlier checkout predates this command; running it there would only fail on its arguments.
+        bad(f"the earlier checkout at {home} has no skills command: run  afp workflow switch  first"); return 1
     missing = [m for m in ("tomlkit", "yaml") if not _has_module(m)]
-    if missing and args[0] in ("init", "loop", "globals", "apply-estate"):
+    if missing and args[0] in ("init", "loop", "globals", "apply-estate", "skills"):
         bad("Python packages missing: " + ", ".join("pyyaml" if m == "yaml" else m for m in missing)
             + f"  (python3 -m pip install -r {home / 'requirements.txt'})"); return 1
     return subprocess.run([sys.executable, str(tool), *args]).returncode
@@ -1187,7 +1198,7 @@ def main():
     c.add_argument("key", nargs="?"); c.add_argument("value", nargs="?")
     cn = sub.add_parser("connectors", help="walk through each bot's connectors to the chosen tools")
     cn.add_argument("project", nargs="?", help="only this project")
-    wf = sub.add_parser("workflow", help="the development workflow in this clone (init, loop, globals, review, cleanup)")
+    wf = sub.add_parser("workflow", help="the development workflow in this clone (init, loop, globals, review, cleanup, skills check)")
     wf.add_argument("args", nargs=argparse.REMAINDER)
     for name, text in (("pace", "the pacer: how fast the bots may start work now, and why (--refresh, --json)"),
                        ("overnight", "let the bots run outside working hours: on [--project NAME] [--until TIME] | off | status"),
