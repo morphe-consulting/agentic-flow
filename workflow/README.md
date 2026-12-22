@@ -94,14 +94,16 @@ its own; it copies nothing, and in any other project it changes nothing and exit
   `executable-workflow`) and any link to a skill the project does not have. Where such a link is to
   a `bmad-*` skill, nothing at all is changed until the command is run with `--drop-workflow-links`.
 - Real files, links that lead elsewhere, plain files and everything outside the two skill folders
-  are never touched. Each change is recorded in a manifest under `backups/`.
+  are never touched. Each change is recorded in a manifest under `backups/`: the manifest is opened
+  in a new folder before the first link is touched and brought up to date after every change, and
+  if it cannot be opened nothing is changed.
 - The plan is printed first and names every link it will create, replace or remove. `--dry-run`
   prints the same plan and writes nothing. Both flags must be written out in full.
 - exit 0: done, nothing left to do here. exit 1: something is left that it does not fix (a blocked
   name, a link that leads outside, copies that differ, a held link) or a step failed; run it again
   after a failure. exit 3: refused, as `skills check` refuses, and also when either folder cannot be
   read, an interrupted copy is marked, git has `core.symlinks` set to false, or this workflow's
-  `backups` folder is a symlink or not a folder.
+  `backups` folder is a symlink or not a folder or the record cannot be started there.
 
 It does not commit. It ends with the `git add` to run; commit, then `skills check` should exit 0.
 
