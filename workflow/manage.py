@@ -7,6 +7,7 @@ if sys.argv[1:2]==['test-tier']:
     import os;sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
     import test_tiers;sys.exit(test_tiers.main(sys.argv[2:]))
 import argparse
+import copy
 import datetime
 import hashlib
 import json
@@ -366,80 +367,90 @@ def _customize6(project, skill, writer):
     if gate.get('instruction')!=recipe or gate.get('when'):
         raise ValueError(f'Mandatory Codex QA is not effective for {project}/{skill}')
 
-def _lens_table(values):
-    table=tomlkit.table()
-    for key,value in values.items(): table[key]=value
-    return table
+BUILTIN_LENSES=[lens for lenses in LENS_SETS.values() for lens in lenses]
 
-def _enforce_lenses(parsed, recipe):
-    # One customization layer, BMAD 7. Afterwards both review sets are arrays of tables in which every
-    # built-in lens is switched off and the mandatory review is the last entry; the layer's own extra
-    # lenses stay as they were. An array written inline, or empty, is rewritten as tables, because an
-    # inline array cannot be extended. `review = "none"` would run no review at all, so it becomes quick.
-    if 'workflow' not in parsed: parsed['workflow']=tomlkit.table()
-    workflow=parsed['workflow']
-    if isinstance(workflow,tomlkit.items.InlineTable):
-        # `workflow = { ... }` on one line cannot hold tables; rewrite it as a [workflow] table.
-        plain=workflow.unwrap(); del parsed['workflow']
-        workflow=tomlkit.table()
-        for key,value in plain.items():
-            if key not in LENS_SETS: workflow[key]=value
-        parsed['workflow']=workflow
-        for key in LENS_SETS:
-            if key in plain: workflow[key]=plain[key]
-    if not isinstance(workflow.unwrap() if hasattr(workflow,'unwrap') else workflow,dict):
-        raise ValueError('workflow is not a table')
+def _required_layer(plain, recipe):
+    # What one BMAD 7 customization layer must hold, as plain data, from what it holds now. In both
+    # review sets: the layer's own extra lenses, in their order; then every built-in lens of either
+    # set, switched off (a built-in lens named in the other set would otherwise run there); then the
+    # mandatory review, last. `review = "none"` would run no review at all, so it becomes quick.
+    if not isinstance(plain.get('workflow',{}),dict): raise ValueError('workflow is not a table')
+    required=copy.deepcopy(plain)
+    workflow=required.setdefault('workflow',{})
     if workflow.get('review')=='none': workflow['review']='quick'
-    for name,builtin in LENS_SETS.items():
-        current=workflow.get(name)
-        plain=current.unwrap() if hasattr(current,'unwrap') else current
-        if plain is not None and (not isinstance(plain,list) or any(not isinstance(x,dict) for x in plain)):
+    for name in LENS_SETS:
+        current=workflow.get(name,[])
+        if not isinstance(current,list) or any(not isinstance(x,dict) for x in current):
             raise ValueError(f'workflow.{name} is not a list of lenses')
-        wanted=[]
-        for entry in (plain or []):
-            if entry.get('id')==QA_LAYER or entry.get('id') in builtin: continue
-            wanted.append(entry)
-        wanted += [{'id':lens,'instruction':''} for lens in builtin]
-        wanted.append({'id':QA_LAYER,'name':'Independent Codex/Astra QA','instruction':recipe})
-        if isinstance(current,tomlkit.items.AoT) and plain==wanted: continue   # already as required
-        if isinstance(current,tomlkit.items.AoT):
-            # Edit in place so the layer's own lenses keep their position and formatting.
-            for i in range(len(current)-1,-1,-1):
-                if current[i].get('id')==QA_LAYER or current[i].get('id') in builtin: del current[i]
-            if len(current):
-                for entry in wanted[len(current):]: current.append(_lens_table(entry))
-                continue
-            del workflow[name]
-        elif current is not None:
-            del workflow[name]
-        fresh=tomlkit.aot()
-        for entry in wanted: fresh.append(_lens_table(entry))
-        workflow[name]=fresh
+        own=[x for x in current if x.get('id')!=QA_LAYER and x.get('id') not in BUILTIN_LENSES]
+        workflow[name]=own+[{'id':lens,'instruction':''} for lens in BUILTIN_LENSES]+[
+            {'id':QA_LAYER,'name':'Independent Codex/Astra QA','instruction':recipe}]
+    return required
+
+def _layer_text(text, plain, required):
+    # The layer's new text. First choice keeps the file's comments and layout: the two review sets
+    # are taken out and written again at the end. That text is used only if it parses to exactly the
+    # required data; some valid layouts (a review set split around another table, for one) do not
+    # survive the edit, and then the whole file is written afresh from the data instead.
+    if plain==required: return text
+    candidates=[]
+    try:
+        parsed=tomlkit.parse(text if text.endswith('\n') or not text else text+'\n')
+        if isinstance(parsed.get('workflow'),tomlkit.items.InlineTable) or 'workflow' not in parsed:
+            kept=parsed['workflow'].unwrap() if 'workflow' in parsed else {}
+            if 'workflow' in parsed: del parsed['workflow']
+            table=tomlkit.table()
+            for key,value in kept.items():
+                if key not in LENS_SETS: table[key]=value
+            parsed['workflow']=table
+        workflow=parsed['workflow']
+        if 'review' in required['workflow'] and workflow.get('review')!=required['workflow']['review']:
+            workflow['review']=required['workflow']['review']
+        for name in LENS_SETS:
+            while name in workflow: del workflow[name]
+        for name in LENS_SETS:
+            lenses=tomlkit.aot()
+            for entry in required['workflow'][name]:
+                table=tomlkit.table()
+                for key,value in entry.items(): table[key]=value
+                lenses.append(table)
+            workflow[name]=lenses
+        candidates.append(tomlkit.dumps(parsed))
+    except Exception:
+        pass                                   # fall through to the plain rewrite
+    candidates.append(tomlkit.dumps(required))
+    for candidate in candidates:
+        try:
+            if tomllib.loads(candidate)==required: return candidate
+        except tomllib.TOMLDecodeError:
+            continue
+    raise ValueError('could not write the review sets as valid TOML')
 
 def _customize7(project, skill, writer):
     recipe=review_recipe()
     path=project/'_bmad/custom'/f'{skill}.toml'
     personal=path.with_name(f'{skill}.user.toml')
+    # Work out both layers first; nothing is written until the result is known to be effective.
+    proposed=[]
     for source in [path,personal]:
         if source!=path and not source.exists(): continue   # the team layer is created; a personal one is not
-        parsed=tomlkit.parse(read(source))
-        _enforce_lenses(parsed,recipe)
-        text=tomlkit.dumps(parsed)
-        tomllib.loads(text)                                  # never write a file that does not parse
-        writer.write(source,text)
+        text=read(source)
+        plain=tomllib.loads(text)
+        required=_required_layer(plain,recipe)
+        proposed.append((source,_layer_text(text,plain,required)))
     # What a session resolves: lenses are merged by id, the personal layer over the team layer.
     review=None; effective={name:{} for name in LENS_SETS}
-    for source in [path,personal]:
-        if not source.exists(): continue
-        loaded=tomllib.loads(source.read_text()).get('workflow',{})
+    for source,text in proposed:
+        loaded=tomllib.loads(text).get('workflow',{})
         review=loaded.get('review',review)
         for name in LENS_SETS:
             for lens in loaded.get(name,[]): effective[name][lens.get('id')]=lens
-    for name,builtin in LENS_SETS.items():
+    for name in LENS_SETS:
         gate=effective[name].get(QA_LAYER,{})
-        active=[lens for lens in builtin if effective[name].get(lens,{}).get('instruction')!='']
+        active=[lens for lens in BUILTIN_LENSES if effective[name].get(lens,{}).get('instruction')!='']
         if gate.get('instruction')!=recipe or gate.get('when') or active or review=='none':
             raise ValueError(f'Mandatory Codex QA is not effective for {project}/{skill}')
+    for source,text in proposed: writer.write(source,text)
 
 def customize(project, skill, writer, major=None):
     major=bmad_major(project) if major is None else major

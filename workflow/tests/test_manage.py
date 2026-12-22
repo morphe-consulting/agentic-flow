@@ -183,8 +183,9 @@ class Provisioning(unittest.TestCase):
         return {k:{x['id']:x for x in d.get(k,[])} for k in self.BUILTIN},d
     def _assert_gate(self,name):
         sets,d=self._lenses(name)
-        for k,builtin in self.BUILTIN.items():
-            for lens in builtin:self.assertEqual(sets[k][lens]['instruction'],'',(name,k,lens))
+        for k in self.BUILTIN:
+            for lens in [x for v in self.BUILTIN.values() for x in v]:
+                self.assertEqual(sets[k][lens],{'id':lens,'instruction':''},(name,k,lens))
             gate=sets[k]['executable-codex-qa']
             self.assertIn('agentic-flow qa',gate['instruction']);self.assertFalse(gate.get('when'))
             self.assertEqual(list(sets[k])[-1],'executable-codex-qa')
@@ -254,6 +255,102 @@ class Provisioning(unittest.TestCase):
                 self.assertEqual(sets['thorough_lenses']['team-lens']['instruction'],'team recipe')
                 self.assertNotIn('when',sets['thorough_lenses']['intent-alignment'])
             second=m.Writer();m.customize(self.project,'bmad-code-review',second);self.assertEqual(second.changes,[],layers)
+    def test_bmad7_a_built_in_lens_named_in_the_other_set_is_switched_off_too(self):
+        # Second review: blind-hunter in quick_lenses, or quick in thorough_lenses, stayed active.
+        self._bmad7()
+        root=self.project/'_bmad/custom';root.mkdir(parents=True)
+        cross=('[[workflow.quick_lenses]]\nid="blind-hunter"\ninstruction="hunt"\n'
+               '[[workflow.thorough_lenses]]\nid="quick"\ninstruction="run"\n')
+        for layers in (['bmad-build-auto.toml'],['bmad-build-auto.user.toml']):
+            for name in ['bmad-build-auto.toml','bmad-build-auto.user.toml']:(root/name).unlink(missing_ok=True)
+            for name in layers:(root/name).write_text(cross)
+            m.customize(self.project,'bmad-build-auto',m.Writer())
+            for name in set(layers)|{'bmad-build-auto.toml'}:self._assert_gate(name)
+            second=m.Writer();m.customize(self.project,'bmad-build-auto',second);self.assertEqual(second.changes,[])
+    def test_bmad7_a_file_with_no_final_newline_keeps_its_lens(self):
+        # Second review: the appended tables ran into the last line.
+        self._bmad7()
+        root=self.project/'_bmad/custom';root.mkdir(parents=True)
+        for name in ['bmad-build-auto.toml','bmad-build-auto.user.toml']:
+            (root/name).write_text('[[workflow.quick_lenses]]\nid="team"\ninstruction="keep"')
+        m.customize(self.project,'bmad-build-auto',m.Writer())
+        for name in ['bmad-build-auto.toml','bmad-build-auto.user.toml']:
+            sets,_=self._assert_gate(name);self.assertEqual(sets['quick_lenses']['team']['instruction'],'keep')
+        second=m.Writer();m.customize(self.project,'bmad-build-auto',second);self.assertEqual(second.changes,[])
+    def test_bmad7_a_review_set_split_around_another_table_still_gets_the_review(self):
+        # Second review: an in-place edit did not reach a list written in two places.
+        self._bmad7()
+        root=self.project/'_bmad/custom';root.mkdir(parents=True)
+        split=('# team notes\n[[workflow.quick_lenses]]\nid="team"\ninstruction="keep"\n[other]\nk=1\n'
+               '[[workflow.quick_lenses]]\nid="quick"\ninstruction="run"\n')
+        for name in ['bmad-build-auto.toml','bmad-build-auto.user.toml']:(root/name).write_text(split)
+        m.customize(self.project,'bmad-build-auto',m.Writer())
+        for name in ['bmad-build-auto.toml','bmad-build-auto.user.toml']:
+            sets,_=self._assert_gate(name);self.assertEqual(sets['quick_lenses']['team']['instruction'],'keep')
+            self.assertEqual(tomllib.loads((root/name).read_text())['other'],{'k':1})
+        second=m.Writer();m.customize(self.project,'bmad-build-auto',second);self.assertEqual(second.changes,[])
+    def test_bmad7_nothing_is_written_unless_both_layers_come_out_right(self):
+        # Second review: the team file was saved before the check failed. Both layers are worked out first.
+        self._bmad7()
+        root=self.project/'_bmad/custom';root.mkdir(parents=True)
+        team='[workflow]\non_complete="keep"\n';(root/'bmad-build-auto.toml').write_text(team)
+        for bad in ['[workflow]\nthorough_lenses = "all"\n','workflow = 3\n','[workflow]\nquick_lenses = [1,2]\n','[workflow\n']:
+            (root/'bmad-build-auto.user.toml').write_text(bad)
+            writer=m.Writer()
+            with self.assertRaises(Exception):m.customize(self.project,'bmad-build-auto',writer)
+            self.assertEqual(writer.changes,[],bad)
+            self.assertEqual((root/'bmad-build-auto.toml').read_text(),team)
+            self.assertEqual((root/'bmad-build-auto.user.toml').read_text(),bad)
+    def test_bmad7_ordinary_files_keep_their_comments_and_other_settings(self):
+        self._bmad7()
+        root=self.project/'_bmad/custom';root.mkdir(parents=True)
+        text=('# why we keep this\n[workflow]\non_complete = "notify the channel"  # team rule\n\n'
+              '[[workflow.thorough_lenses]]\n# our security pass\nid = "security"\ninstruction = """\nline one\nline two\n"""\n')
+        (root/'bmad-code-review.toml').write_text(text)
+        m.customize(self.project,'bmad-code-review',m.Writer())
+        out=(root/'bmad-code-review.toml').read_text()
+        self.assertIn('# why we keep this',out);self.assertIn('# team rule',out)
+        sets,d=self._assert_gate('bmad-code-review.toml')
+        self.assertEqual(d['on_complete'],'notify the channel')
+        self.assertEqual(sets['thorough_lenses']['security']['instruction'],'line one\nline two\n')
+    def test_bmad7_every_way_of_writing_a_layer_ends_with_the_review_effective(self):
+        # Each review set written in each form TOML allows, in the team layer, the personal layer or both,
+        # with and without a final newline. Whatever the form: the review is on, every built-in lens is
+        # off, the layer's own lens and other settings survive, and a second run changes nothing.
+        self._bmad7()
+        root=self.project/'_bmad/custom';root.mkdir(parents=True)
+        def forms(name):
+            own='{id="own-%s",instruction="keep"}'%name
+            return {'absent':('',''),
+                    'empty':('%s = []\n'%name,''),
+                    'inline':('%s = [%s, {id="quick",instruction="on"}, {id="blind-hunter",instruction="on"}]\n'%(name,own),''),
+                    'tables':('','[[workflow.%s]]\nid="own-%s"\ninstruction="keep"\n[[workflow.%s]]\nid="intent-alignment"\ninstruction="on"\nwhen="x"\n'%(name,name,name)),
+                    'split':('','[[workflow.%s]]\nid="own-%s"\ninstruction="keep"\n[other_%s]\nk=1\n[[workflow.%s]]\nid="executable-codex-qa"\ninstruction=""\n'%(name,name,name,name))}
+        count=0
+        for qform,(qkey,qtab) in forms('quick_lenses').items():
+            for tform,(tkey,ttab) in forms('thorough_lenses').items():
+                for review in ('','review = "none"\n','review = "thorough"\n'):
+                    for ending in ('\n',''):
+                        text=('[workflow]\non_complete = "keep"\n'+review+qkey+tkey+qtab+ttab).rstrip('\n')+ending
+                        expected=tomllib.loads(text)
+                        for layers in (['t'],['u'],['t','u']):
+                            files={'t':root/'bmad-build-auto.toml','u':root/'bmad-build-auto.user.toml'}
+                            for f in files.values():f.unlink(missing_ok=True)
+                            for layer in layers:files[layer].write_text(text)
+                            case=(qform,tform,review.strip(),repr(ending),layers)
+                            m.customize(self.project,'bmad-build-auto',m.Writer())
+                            for layer in set(layers)|{'t'}:self._assert_gate(files[layer].name)
+                            for layer in layers:
+                                got=tomllib.loads(files[layer].read_text())
+                                self.assertEqual(got['workflow']['on_complete'],'keep',case)
+                                self.assertEqual({k:v for k,v in got.items() if k!='workflow'},{k:v for k,v in expected.items() if k!='workflow'},case)
+                                for name,form in (('quick_lenses',qform),('thorough_lenses',tform)):
+                                    ids=[x['id'] for x in got['workflow'][name]]
+                                    self.assertEqual('own-'+name in ids,form in ('inline','tables','split'),case)
+                                    self.assertEqual(len(ids),len(set(ids)),case)
+                            second=m.Writer();m.customize(self.project,'bmad-build-auto',second)
+                            self.assertEqual(second.changes,[],case);count+=1
+        self.assertEqual(count,5*5*3*2*3)
     def test_bmad7_a_lens_list_of_the_wrong_shape_stops_instead_of_writing(self):
         self._bmad7()
         root=self.project/'_bmad/custom';root.mkdir(parents=True)
