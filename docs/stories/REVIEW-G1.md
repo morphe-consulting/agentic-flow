@@ -29,7 +29,7 @@ Deliberate readings for you to judge:
   working folder read is never a leftover; an agent with none stops the run.
 
 Test evidence (cloud workspace, Linux, Python 3.13): `python3 -m unittest discover -s scripts/tests -p
-'test_*.py'` ran 32 tests, all passing; `cd workflow && python3 -m unittest discover -s tests -p
+'test_*.py'` ran 42 tests, all passing; `cd workflow && python3 -m unittest discover -s tests -p
 'test_*.py'` ran 274 with one failure, `test_no_machine_specific_home_paths_are_tracked`, which fails
 identically on the base revision in a container whose home is /root. Mutation checks: 36 guards; 31 failed
 a test, 5 survivors are second checks of a condition another line already enforces. Evidence, not a unit
@@ -39,4 +39,16 @@ test: on the process list saved from the machine at the failure (1,506 processes
 Grooming record: one round on revision 1 (Claude not ready, size 5; Codex not ready, size 8, split).
 Revision 2 was not groomed, by the owner's process of 2026-12-22.
 
-Rework count in this cycle: 0. Changed files: 7.
+Rework count in this cycle: 1. Changed files: 7.
+
+Second review. The first review (a safety halt, 15 findings) was answered in the third commit, 3391ea2.
+Check each of these against the code and say which is not actually fixed: signals re-read the machine
+before each worktree's group; any busy worktree along a chain protects; agent recognition ignores letter
+case; a worktree path with spaces named in an agent's command is busy; the guard's own launcher's
+worktree is busy; settings are read once and only an absent file means defaults; a failed re-read of the
+process list stops the run and keeps what was asked; a later look's loss of leftover status clears the
+timers; the grace period counts from delivery; unload is verified; relative settings paths are made
+absolute at install; the dry run names each process and shows session age; the README says what a dry
+run writes. Accepted and out of scope: the id check and the signal are two steps (documented in the pull
+request). Then report anything new, ranked as before. Tests: 42 in scripts/tests, all passing; 50
+mutations, 45 caught.
