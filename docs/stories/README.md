@@ -54,7 +54,7 @@ Each is groomed by two blind passes and approved in scope before any code, then 
 | 0b (merged, PR #3) | The texts say "the project's own skills": the block `init` writes, `POLICY.md`, the workflow's skill, with a fallback to the workflow's or plugin's copy where a project has none | none | 2 |
 | 0c (merged, PR #7) | An explicit command checks every recorded project, lists differing copies, then removes the machine-wide BMAD links this installer made; afterwards the machine set-up no longer creates them; undo restores them. `bmad7-0c-machine-links.md` | 0b, 0d2b | 5 |
 | A1 (merged, PR #9) | The workflow recognises a BMAD 7 project: detection, no BMAD 6 scaffold, no BMAD 6 customization, BMAD 6 output frozen by fixtures. `bmad7-A1-recognise.md` | 0c | 3 |
-| A2 | The independent review is effective in a BMAD 7 project's saved configuration, checked by BMAD's own resolver across all layers, and nothing is written unless it is. `bmad7-A2-review.md` | A1 | 5 |
+| A2 (merged, PR #10) | The independent review is effective in a BMAD 7 project's saved configuration, checked by BMAD's own resolver across all layers, and nothing is written unless it is. `bmad7-A2-review.md` | A1 | 5 |
 | B | `afp project setup` runs BMAD's installer when the machine asks for it, and stops on any failure | A2 | 3 |
 
 `bmad7-0-project-skills.md`, `bmad7-A-workflow.md` and `bmad7-B-installer.md` in this folder are the
@@ -97,3 +97,6 @@ and asks the owner once to merge.
 
 Follow-up open from 0c: an in-process test that `afp update`, `afp install` and `afp project setup` run no
 command containing `machine` (M7).
+
+Follow-ups open from A2: a test with an outer workspace `_bmad` root whose file defeats the review; an evidence
+run of BMAD's `render_skill.py` on a configured project.
