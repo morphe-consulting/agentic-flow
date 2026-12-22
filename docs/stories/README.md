@@ -48,7 +48,7 @@ Each is groomed by two blind passes and approved in scope before any code, then 
 | | Story | Depends on | Expected size |
 | --- | --- | --- | --- |
 | 0a | Replaced by 0d (see below) | | |
-| 0d1 | A read-only `skills check` says whether a project's skills are real, paired and committed; `init` adds no workflow skill to a project that owns its BMAD skills. `bmad7-0d1-skills-check.md` | 0b | 3 to 5 |
+| 0d1 (merged, PR #4) | A read-only `skills check` says whether a project's skills are real, paired and committed; `init` adds no workflow skill to a project that owns its BMAD skills. `bmad7-0d1-skills-check.md` | 0b | 3 to 5 |
 | 0d2 | `skills own` turns a project's linked skills into real files with relative links, with recovery from an interrupted run. `bmad7-0d2-skills-own.md` | 0d1 | 5 |
 | 0b (merged, PR #3) | The texts say "the project's own skills": the block `init` writes, `POLICY.md`, the workflow's skill, with a fallback to the workflow's or plugin's copy where a project has none | none | 2 |
 | 0c | An explicit command checks every recorded project, lists differing copies, then removes the machine-wide BMAD links this installer made; afterwards the machine set-up no longer creates them; undo restores them | 0b, 0d2 | 3 |

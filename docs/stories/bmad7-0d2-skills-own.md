@@ -1,8 +1,12 @@
 # Story 0d2: `skills own` makes a project's skills real, committable files
 
-Second half of Story 0d (split 2026-12-21). Depends on 0d1 (`bmad7-0d1-skills-check.md`) being merged:
-this story uses its Terms, its classifier and its report without changing them.
-Repository: `morphe-consulting/agentic-flow`. Base: `main` after 0d1.
+Revision 2 (2026-12-22), brought into line with 0d1 as merged (`main` at `31fcb2e`, PR #4).
+Second half of Story 0d (split 2026-12-21). It uses 0d1's Terms (`docs/stories/bmad7-0d1-skills-check.md`),
+its classifier `classify_skills`, its report `skills_report` and its refusals `skills_refusal`
+(`workflow/manage.py`) without changing what they return.
+Repository: `morphe-consulting/agentic-flow`. Base: `main` at `31fcb2e`.
+Process (owner, 2026-12-22): one grooming round, the implementer's own verification, build, then the
+independent Codex review; a second rejected review goes to the owner.
 
 ## Why
 
@@ -28,10 +32,12 @@ D11. The BMAD licence notice travels with the copied skills.
 
 ## Terms
 
-As in 0d1. In addition: a **workflow BMAD link** is an installer link named `bmad-*` in a project that
-owns its BMAD skills, where neither folder's entry of that name is real. A **temporary** is
-`.agents/skills/.own-tmp-<name>`. The **source** of a skill is `<workflow root>/skills/<name>`, when it is
-a directory holding a regular `SKILL.md`.
+As in 0d1, as merged: entries, the five kinds, occupied names, cache names (a real `__pycache__`
+folder, and regular `*.pyc` and `.DS_Store` files; never a symlink), the marker. In addition: a
+**workflow BMAD link** is an installer link named `bmad-*` in a project that owns its BMAD skills, where
+neither folder's entry of that name is real. A **temporary** is `.agents/skills/.own-tmp-<name>`. The
+**source** of a skill is `<workflow root>/skills/<name>`, when it is a real directory holding a regular
+`SKILL.md`. A name is **free** in a folder when it has no entry there and is not occupied.
 
 ## Scope
 
@@ -49,10 +55,13 @@ also through `afp workflow`. Exit 3 for a refusal, 1 when anything in N11 is rep
 otherwise. It ends by printing 0d1's report and the next steps (`git add` the two skill folders and
 `_bmad`, commit, run `skills check`).
 
-N2. **Refusals, exit 3, nothing written, no `backups/` folder:** every refusal of 0d1 K2; the project is
-a git repository with `core.symlinks` false; the marker path or a temporary's path exists and is not what
-this command writes (the marker a regular file holding a JSON list of strings, a temporary a real
-directory); `--drop-workflow-links` together with a marker.
+N2. **Refusals, exit 3, nothing written, no `backups/` folder,** each with a one-line reason: every
+refusal `skills_refusal` gives (the path as given is not a folder; it is the home folder; it is or lies
+inside an install root; one of the four folders is a symlink or not a folder); either skill folder or any
+entry in it could not be read (0d1's classification reports an error); the project is a git repository
+with `core.symlinks` false; the marker path exists and is not a regular file holding a JSON list of
+strings; a temporary's path exists and is not a real directory. Everything after the refusals works on
+the resolved project folder, as the check does.
 
 N3. **Plan first.** The command works out every change from 0d1's classification before making any, and
 prints it: names to copy, links to create, links to replace, links to remove, names skipped and why.
@@ -60,19 +69,20 @@ prints it: names to copy, links to create, links to replace, links to remove, na
 failed.
 
 N4. **A project that does not own its BMAD skills gets the full set.** For every source named `bmad-*`
-whose entry in each folder is absent or an installer link: a real copy at `.agents/skills/<name>` and a
+whose name, in each folder, is free or an installer link: a real copy at `.agents/skills/<name>` and a
 paired link at `.claude/skills/<name>`. It holds whether or not `init` ever ran there. The copy has the
-source's files, bytes and executable bits, cache names left out. A source that contains a symlink is
-skipped and reported. Where either folder's entry for the name is an obstruction, the skill is skipped
-and reported, and an installer link of that name in the other folder is removed.
+source's files, bytes and executable bits, cache names left out. A source that holds a symlink or a
+special file anywhere is skipped and reported. Where the name in either folder is an obstruction, an
+in-project absolute link, a paired link or occupied, the skill is skipped and reported with the reason,
+nothing at that name is changed, and an installer link of that name in the other folder is removed.
 
 N5. **A project that owns its BMAD skills gets nothing copied.** If it has workflow BMAD links and
 `--drop-workflow-links` is absent, the command makes no change at all, lists them and exits 1. With the
 flag they are removed and listed.
 
-N6. **Pairing, for every name, BMAD or not.** Where one folder's entry is real and the other's is absent,
-an installer link or an in-project absolute link, the other becomes the paired link. Where both are
-real, neither is touched.
+N6. **Pairing, for every name, BMAD or not.** Where one folder's entry is real and in the other the name
+is free, an installer link or an in-project absolute link, the other becomes the paired link. Where the
+name is occupied there, nothing is written and it is reported. Where both are real, neither is touched.
 
 N7. **Other installer links are removed.** Any installer link left after N4 to N6, whatever its name
 (the two own skills, a name the workflow no longer ships, any other), is removed and listed. In an owning
@@ -90,8 +100,10 @@ N10. **Notice.** When at least one skill is copied, `.agents/skills/BMAD-NOTICE.
 "BMAD Method and its modules" section of `THIRD_PARTY_NOTICES.md` in the workflow's repository, unless a
 file of that name exists. If the section cannot be read, the copy proceeds and that is reported.
 
-N11. **Reported, exit 1:** a skipped skill; an obstruction; a nested outside link; real copies of one
-name that differ; workflow BMAD links held back; an unreadable notice; a marker name that is not usable.
+N11. **Reported, exit 1:** a skipped skill; an obstruction; an occupied name that kept a real skill
+unpaired; a nested outside link; a nested repository; real copies of one name that differ; workflow BMAD
+links held back; an unreadable notice; a marker name that is not usable. Whether the result is
+committed is not part of this command's exit code: `skills check` says that after the commit.
 
 N12. **Interruption and recovery.**
 - Before the first copy the command writes the marker, by rename from a temporary file, holding the
@@ -102,7 +114,9 @@ N12. **Interruption and recovery.**
   stops with exit 1 naming the skill, the marker stays, and skills converted earlier stay converted.
 - If a step after the rename fails: the real copy stays, the command stops with exit 1, the marker
   stays; the next run pairs it (N6).
-- At the start of a run, leftover temporaries are removed.
+- At the start of a run, after the refusals and before the plan, leftover temporaries are removed.
+- `--drop-workflow-links` given while a marker exists is refused (N2's exit 3): the interrupted copy is
+  finished first.
 - A run that finds the marker copies each listed name that is a `bmad-*` source and meets N4's
   condition, although the project now owns BMAD skills, and N5 does not hold back installer links for
   listed names. A listed name that is not a single path segment starting `bmad-`, or has no source, is
@@ -119,8 +133,7 @@ what persisted up to the failure. A run that changes nothing creates no manifest
 
 N14. **Second run.** After a clean run, a second run plans no change, writes nothing and exits 0.
 
-N15. **Worktree and clone.** A project is set up by `init` on the 0d1 revision (it owns nothing, so it
-gets installer links), then `own`, then `git add` of both skill folders and `_bmad`, and a commit.
+N15. **Worktree and clone.** A project is set up by `init` (it owns nothing, so it gets installer links), then `own`, then `git add` of both skill folders and `_bmad`, and a commit.
 `skills check` exits 0. Then `git worktree add` and, separately, `git clone`. With the workflow root
 renamed away, in each: every file of an expected inventory written out in the test has the same bytes
 and executable bit under `.agents/skills`, and is readable through `.claude/skills`; no tracked symlink
@@ -140,6 +153,11 @@ commit step, what it removes, and how to recover from an interrupted run; `workf
 - A skill skipped for an obstruction leaves an owning project with a partial set; nothing later fills
   it. The report says so.
 - A killed process leaves no manifest for that run. The marker and the next run cover the files.
+- Two runs of the command on one project at the same time are not guarded against.
+- The notice is a plain file in `.agents/skills`; `skills check` lists it among plain files and requires
+  it committed like everything else there.
+- ExecutableOS today (77 real skills in `.claude/skills`, installer links in `.agents/skills`) needs only
+  N6 and N7: 77 paired links and the two own links removed. canwe-services (no own skills) needs N4.
 - A project holds the workflow's BMAD version as of the day it ran. Updating is a deliberate change in
   that repository.
 - `.gitattributes` or LFS rules can change bytes in a clone; N15 is tested without them.
