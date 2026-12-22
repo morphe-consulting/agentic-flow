@@ -2605,7 +2605,8 @@ class Bmad7Review(SkillsCase):
             skill='bmad-code-review' if 'code-review' in file else 'bmad-build-auto'
             self.assertEqual(self.resolved(P,skill)['review']=='none',say is not None,name)   # BMAD itself reads the outer file
             if say is None:
-                self.init(P);flow=self.effective(P,skill);self.assertIn('theirs',[l['id'] for l in flow['thorough_lenses']]);continue
+                above=_snapshot(ws/'_bmad');self.init(P);flow=self.effective(P,skill)
+                self.assertEqual([l['instruction'] for l in flow['thorough_lenses'] if l['id']=='theirs'],['also this']);self.assertEqual(_snapshot(ws/'_bmad'),above,name);continue
             above=_snapshot(ws/'_bmad');self.refused(P,say,'Files to look at:',str(outer));self.assertEqual(_snapshot(ws/'_bmad'),above,name)
             os.remove(outer);self.init(P);self.effective(P,skill);self.assertEqual(_snapshot(ws/'_bmad'),{k:v for k,v in above.items() if not k.endswith(file)},name)
     def test_a_team_file_that_is_not_in_order_is_refused_before_anything_is_written(self):
@@ -2703,7 +2704,8 @@ class AfpProjectSetup(unittest.TestCase):
                       mock.patch.object(self.afp.shutil,'which',lambda name:None)):
             patch.start();self.addCleanup(patch.stop)
     def fake(self,cmd,**kw):
-        cmd=[str(part) for part in cmd];self.calls.append((cmd,kw.get('cwd')));done=lambda rc=0,out='',err='':subprocess.CompletedProcess(cmd,rc,out,err)
+        # A shell string is recorded whole, as one part.
+        cmd=[cmd] if isinstance(cmd,(str,bytes)) else [str(part) for part in cmd];cmd=[part.decode() if isinstance(part,bytes) else part for part in cmd];self.calls.append((cmd,kw.get('cwd')));done=lambda rc=0,out='',err='':subprocess.CompletedProcess(cmd,rc,out,err)
         if cmd[0]=='git': return done(0,str(self.repo)+'\n' if 'rev-parse' in cmd else '')
         if cmd[0]=='node': return done(self.node)
         if cmd[0]=='npx':
@@ -2825,7 +2827,8 @@ class AfpProjectSetup(unittest.TestCase):
     def test_update_install_and_project_setup_run_no_machine_command(self):
         # Retiring or restoring the machine-wide skill links is only ever a person's explicit command (Story 0c, M7).
         def boom(*a,**k): raise OSError('no network in a test')
-        with mock.patch.dict(os.environ,{'HOME':str(self.home)}),mock.patch.object(self.afp.urllib.request,'urlopen',boom),mock.patch.object(self.afp.shutil,'which',lambda name:f'/usr/bin/{name}'):
+        away={'HOME':str(self.home),'ORCA_USER_DATA_PATH':str(self.base/'orca-data'),'XDG_CONFIG_HOME':str(self.base/'xdg'),'APPDATA':str(self.base/'appdata')}   # every folder afp can be pointed at stays in the temporary one
+        with mock.patch.dict(os.environ,away),mock.patch.object(self.afp.urllib.request,'urlopen',boom),mock.patch.object(self.afp.shutil,'which',lambda name:f'/usr/bin/{name}'):
             out=io.StringIO()
             with mock.patch.object(self.afp.subprocess,'Popen',boom),mock.patch.object(self.afp.subprocess,'check_output',boom),contextlib.redirect_stdout(out),contextlib.redirect_stderr(out):
                 rc=self.afp.cmd_update(argparse_ns(cmd='update'))
@@ -2834,6 +2837,7 @@ class AfpProjectSetup(unittest.TestCase):
         self.assertTrue([c for c,_ in update if c[-1]=='globals' and c[-2].endswith('manage.py')],update)   # the run did reach the workflow's machine set-up
         self.assertTrue(self.ran('init'))
         for cmd,_ in update+self.calls: self.assertFalse([part for part in cmd if 'machine' in part.lower()],cmd)
+        self.calls.clear();self.fake('agentic-flow skills machine retire',shell=True);self.assertTrue([part for cmd,_ in self.calls for part in cmd if 'machine' in part])   # the recorder would show a shell string too
 
 
 def argparse_ns(**kw):
