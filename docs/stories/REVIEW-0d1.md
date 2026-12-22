@@ -1,6 +1,6 @@
 Independent code review. Repository: morphe-consulting/agentic-flow.
 
-Scope: the three commits on branch `bmad7/0d1-skills-check` (base `main` at 5ab3ff7).
+Scope: the four commits on branch `bmad7/0d1-skills-check` (base `main` at 5ab3ff7).
 Review with `git diff 5ab3ff7..HEAD`. Six files: `workflow/manage.py`, `setup/afp.py`,
 `workflow/tests/test_manage.py`, `workflow/README.md`, `README.md`, `DECISIONS-2026-12-16.md`.
 
@@ -80,18 +80,37 @@ Review 2 (REQUEST_CHANGES, 11 findings) and what the third commit does about eac
 11. The root README said skill folders are left as they are. It now names the one relative link set-up
     may add.
 
+Review 3 (HALT_REWORK, review budget used; 7 findings). The owner authorised fixing them and one final
+review on 2026-12-21. What the fourth commit does about each:
+1. `init` took an unreadable skill folder as "does not own". Now, when either folder cannot be read,
+   `init` links no skills and says so; tested with an owning project whose only real skill is in the
+   unreadable folder.
+2. `afp workflow skills check` could write bytecode when the project is this checkout. `afp` now writes
+   no bytecode for that command and passes the same to the command it runs; tested on a copy of the
+   checkout with no caches.
+3. A failed `ls-tree` also produced `bmad-not-committed`. `_bmad` is now "not established" until the
+   listing succeeds.
+4. "Not a repository" depended on the caller's locale. Git is now run with `LC_ALL=C` and without
+   `LANGUAGE` and `LC_MESSAGES`.
+5. The committed-symlink-to-regular-`SKILL.md` fixture was missing. Added, with the file's bytes equal to
+   the link text, so only the type differs.
+6. The entry-error and repository-override tests bypassed the no-write proof. Both now run through it,
+   the override test with both repositories' `.git` compared.
+7. The command under test read the machine's system configuration while fixtures did not. Git now keeps
+   the caller's `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM` and `GIT_CONFIG_NOSYSTEM` and drops every other
+   `GIT_` variable; a test asserts the exact environment each git call receives.
+
 Test evidence (cloud workspace, Python 3.13, git 2.43): `cd workflow && python3 -m unittest discover
--s tests -p 'test_*.py'` ran 144 tests with one failure, `test_no_machine_specific_home_paths_are_tracked`,
-which fails identically on the base revision in a container whose home is /root. 66 of the 144 are new.
-Mutation checks, each failing at least one test: no content comparison; no ownership test in `init`; no
-`--no-index`; `.claude` and `.agents` not listed; a missing link target not resolved; cache-named folders
-skipped; a pipe treated as a file; the unresolved path validated; an unreadable HEAD as no commit; only
-three `GIT_` variables removed; tracing not switched off; missing blobs ignored; the resolved path alone
-tested for being a folder; cache names applied to committed links. No JavaScript changed, so the Node
-suite was not rerun. The check was also run by hand on two real repositories without changing them.
+-s tests -p 'test_*.py'` ran 149 tests with one failure, `test_no_machine_specific_home_paths_are_tracked`,
+which fails identically on the base revision in a container whose home is /root. 71 of the 149 are new.
+Mutation checks, each failing at least one test: 14 from rounds 1 and 2 (content comparison, ownership in
+`init`, `--no-index`, parent gitlinks, missing link targets, cache-named folders, pipes, unresolved path,
+unreadable HEAD, `GIT_` variables, tracing, missing blobs, path as given, cache-named links) and 4 from
+this round (unknown ownership in `init`, unknown `_bmad`, locale, bytecode). No JavaScript changed, so
+the Node suite was not rerun.
 
 Grooming record: four rounds. Round 4: Claude ready, size 5; the Codex pass on revision 4 was not run,
 and the owner approved scope and build on 2026-12-21 after the implementer's own verification of the git
 mechanics.
 
-Rework count in this cycle: 2. Changed files: 6.
+Rework count in this cycle: 3 (the owner authorised this fourth review after the budget halt). Changed files: 6.
