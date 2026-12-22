@@ -27,7 +27,8 @@ import sys
 if sys.argv[1:2] == ["workflow"] and "skills" in sys.argv[2:4]:
     # `skills check` writes nothing, also when the folder it checks is this checkout: no bytecode files
     # for the modules imported below, nor (through the environment) for the workflow command it runs.
-    # `skills own` goes the same way; it writes only links in the project's two skill folders.
+    # `skills own` goes the same way; it writes only in the project's two skill folders (links, and for a
+    # project with no BMAD skills of its own the copied skills and their licence notice).
     import os
     sys.dont_write_bytecode = True
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -1101,7 +1102,8 @@ def cmd_workflow(a):
         say("  switch [--check|--yes|--undo]       move this machine from an earlier checkout to workflow/")
         say("  models [--refresh]                  which Codex version each tier (astra, sol, luna) means here")
         say("  skills check PROJECT                whether a project's skills are its own and committed (changes nothing)")
-        say("  skills own PROJECT [--dry-run] [--drop-workflow-links]   pair a project's own skills, remove the workflow's links")
+        say("  skills own PROJECT [--dry-run] [--drop-workflow-links] [--set-aside-temporaries]")
+        say("                                      make a project's skills its own: pair them, or copy the workflow's into a project with none")
         return 0
     args[0] = WORKFLOW_ALIASES.get(args[0], args[0])
     if args[0] == "skills" and kind == "earlier":
