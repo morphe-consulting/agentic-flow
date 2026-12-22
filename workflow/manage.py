@@ -657,6 +657,9 @@ def plan_own(project, drop=False):
     if unread: return {'refused': f'{unread[0]}: the skill folders could not be read'}
     if os.path.lexists(base/OWN_MARKER): return {'refused': f'{OWN_MARKER} exists: an interrupted copy has to be finished first'}
     if _symlinks_off(base): return {'refused': 'git has core.symlinks set to false here, so links could not be committed'}
+    record = ROOT/'backups'   # where the changes are recorded: checked before any link is touched
+    if record.is_symlink() or (os.path.lexists(record) and not record.is_dir()):
+        return {'refused': f'{record} is a symlink or not a folder, so the changes could not be recorded there'}
     plan = {'project': str(base), 'owns': project_owns_bmad(base, classified),
             'create': [], 'replace': [], 'remove': [], 'blocked': [], 'held': []}
     if not plan['owns']: return plan
@@ -689,9 +692,9 @@ def print_own_plan(plan, out=print):
              ('remove', lambda i: f"{i['path']} (was {i['was']})"), ('blocked', lambda i: f"{i['path']} ({i['why']})"),
              ('held', lambda i: f"{i['path']} (was {i['was']})"))
     for key, show in lines:
-        if plan[key]:
-            shown = sorted(show(item) for item in plan[key])
-            out(f"  {key} ({len(shown)}): " + ', '.join(shown[:10]) + (', ...' if len(shown) > 10 else ''))
+        if plan[key]:   # every entry, one to a line: nothing is changed that was not shown
+            out(f"  {key} ({len(plan[key])}):")
+            for line in sorted(show(item) for item in plan[key]): out(f"    {line}")
     if not any(plan[key] for key, _ in lines): out('  nothing to change')
 
 def skills_own(project, dry_run=False, drop=False):
@@ -709,8 +712,9 @@ def skills_own(project, dry_run=False, drop=False):
               "changed. Run again with --drop-workflow-links to remove them.", flush=True)
         return 1
     if dry_run:
-        # Predicted from what own never changes, plus the names it leaves blocked.
-        problems = [reason for reason in skills_report(base, git=False)['reasons'] if reason in OWN_PROBLEMS]
+        # Predicted from what own never changes, plus the names it leaves blocked. The project is passed as the
+        # caller spelled it, as it was to the plan: an absolute link through that spelling is the same kind in both.
+        problems = [reason for reason in skills_report(project, git=False)['reasons'] if reason in OWN_PROBLEMS]
         code = 1 if problems or plan['blocked'] else 0
         print('  dry run: nothing was written' + (f" (would exit 1: {', '.join(problems + ['blocked'] * bool(plan['blocked']))})" if code else ''), flush=True)
         return code
@@ -726,10 +730,10 @@ def skills_own(project, dry_run=False, drop=False):
     if failed:
         print(f"  A step failed ({failed}). What was done stays done; run the command again to finish.", flush=True)
         return 1
-    report = skills_report(base)
+    report = skills_report(project)
     print_skills_report(report)
     # Whether it is committed is the check's question. Everything else the check would name is still to do.
-    left = [reason for reason in skills_report(base, git=False)['reasons']]
+    left = [reason for reason in skills_report(project, git=False)['reasons']]
     present = [rel for rel in (*SKILL_FOLDERS, '_bmad') if os.path.lexists(base/rel)]
     print(f"Next: git -C {shlex.quote(str(base))} add {' '.join(present)}, commit, then: agentic-flow skills check {shlex.quote(str(base))}", flush=True)
     if left: print(f"Left for you: {', '.join(left)}", flush=True)
@@ -1013,7 +1017,7 @@ def main():
     p.add_argument('--config')
     p=sub.add_parser('skills');skills=p.add_subparsers(dest='action',required=True)
     skills.add_parser('check').add_argument('project')
-    p=skills.add_parser('own');p.add_argument('project')
+    p=skills.add_parser('own',allow_abbrev=False);p.add_argument('project')
     p.add_argument('--dry-run',action='store_true');p.add_argument('--drop-workflow-links',action='store_true')
     args=parser.parse_args()
     # `check` is read-only: it returns before any writer exists, so it leaves no backup and prints no change count.
