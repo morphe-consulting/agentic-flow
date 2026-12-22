@@ -83,9 +83,29 @@ with exit 0, exit 1 or exit 3:
 - exit 3: the folder cannot be judged: it is not a folder, it is the home folder or this workflow,
   or one of `.claude`, `.claude/skills`, `.agents`, `.agents/skills` is a symlink or not a folder.
 
-`agentic-flow skills own <project> [--dry-run] [--drop-workflow-links]` (also through `afp workflow`)
-makes the links in such a project committable. It works only in a project that has BMAD skills of
-its own; it copies nothing, and in any other project it changes nothing and exits 1.
+`agentic-flow skills own <project> [--dry-run] [--drop-workflow-links] [--set-aside-temporaries]`
+(also through `afp workflow`) makes a project's skills its own, so they can be committed. What it does
+depends on the project.
+
+**A project with no BMAD skills of its own gets a copy of the workflow's.** Every `bmad-*` skill under
+this workflow's `skills/` is copied to `.agents/skills/<name>` as real files, with a relative link at
+`.claude/skills/<name>`; every other link into this workflow is removed; the project's other skills are
+paired as below; and the BMAD licence notice is written to `.agents/skills/BMAD-NOTICE.md` (taken from
+`THIRD_PARTY_NOTICES.md` beside the workflow folder, which the copy needs). The copy is all or nothing:
+if any skill cannot be copied (a link or special file in it, its name taken in the project by
+something else, the notice's place taken), the command refuses, changes nothing and names everything
+that is in the way. The copied skills are the workflow's as of that day; updating them later is a
+change in the project's repository.
+
+- While it copies, the command keeps the list of skills in `.agents/skills/.own-in-progress`. If a run
+  is interrupted, run the command again: it finishes that list, with no flag. To abandon an interrupted
+  copy instead, delete that file.
+- A folder named `.agents/skills/.own-tmp-<skill>` is where one skill is copied before it is put in
+  place. If one exists with no interrupted copy on record, the command refuses and names it;
+  `--set-aside-temporaries` moves it, as it is, into this run's folder under `backups/` and goes on. Any
+  other `.own-tmp-*` folder is left alone and mentioned.
+
+**A project that has BMAD skills of its own gets nothing copied**, only links made committable:
 
 - Every skill that is real files in one folder gets `../../<that folder>/<name>` in the other:
   created where the name is free, and put in place of a link into this workflow or an absolute link
@@ -93,17 +113,22 @@ its own; it copies nothing, and in any other project it changes nothing and exit
 - Every other link into this workflow is removed and listed: its own two skills (`agentic-flow`,
   `executable-workflow`) and any link to a skill the project does not have. Where such a link is to
   a `bmad-*` skill, nothing at all is changed until the command is run with `--drop-workflow-links`.
-- Real files, links that lead elsewhere, plain files and everything outside the two skill folders
-  are never touched. Each change is recorded in a manifest under `backups/`: the manifest is opened
+
+In both cases:
+
+- Real files the project already has, links that lead elsewhere, plain files and everything outside
+  the two skill folders are never touched. Each change is recorded in a manifest under `backups/`: the manifest is opened
   in a new folder before the first link is touched and brought up to date after every change, and
   if it cannot be opened nothing is changed.
-- The plan is printed first and names every link it will create, replace or remove. `--dry-run`
-  prints the same plan and writes nothing. Both flags must be written out in full.
+- The plan is printed first and names every skill it will copy and every link it will create,
+  replace or remove. `--dry-run` prints the same plan and writes nothing. Flags must be written out
+  in full.
 - exit 0: done, nothing left to do here. exit 1: something is left that it does not fix (a blocked
   name, a link that leads outside, copies that differ, a held link) or a step failed; run it again
   after a failure. exit 3: refused, as `skills check` refuses, and also when either folder cannot be
-  read, an interrupted copy is marked, git has `core.symlinks` set to false, or this workflow's
-  `backups` folder is a symlink or not a folder or the record cannot be started there.
+  read, `.agents/skills/.own-in-progress` is not a list this command wrote, git has `core.symlinks`
+  set to false, this workflow's `backups` folder is a symlink or not a folder or the record cannot be
+  started there, or a copy cannot be made whole.
 
 It does not commit. It ends with the `git add` to run; commit, then `skills check` should exit 0.
 
