@@ -44,7 +44,8 @@ not count. Until the owner answers, the work waits and the digest says so.
   produced one. A backstop every 2 hours in business hours finds every card that is the agent's turn and that nothing is
   working on. Missed events are all handled on each run. Cards from before the cutover are taken five
   per run, highest priority first. The backstop adds no lane logic of its own: each card is handled
-  exactly as its phase's agent would handle it.
+  exactly as its phase's agent would handle it. It never takes a card on hold (the bindings' hold tag
+  on the card or on its parent), and in Intake and Delivery it takes parent and standalone cards only.
 - **Anything that needs a person on the team is asked, not parked.** When work cannot continue without
   the operator or the owner (a decision, a merge to main, a deploy, access, a credential), the agent
   raises it at that moment as a question that can be answered with a tap: what is needed, why, the

@@ -31,7 +31,8 @@ Two things the first live run got wrong, so check them before you finish those l
   and never at triage.
 - The brief lane is never left idle. Whenever you move a card out of discovery brief and PRD, or
   assign a card in it to a person, pull the top prioritized card into it before you finish, and do
-  that card's work as the lane says.
+  that card's work as the lane says. Pull a parent or standalone card only: never a story, and never
+  a card that carries the hold tag named in your bindings.
 
 If nothing needed doing, or nothing needs a person on the team, your whole final message is exactly `NO_REPLY`.
 

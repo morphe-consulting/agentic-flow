@@ -6,7 +6,11 @@ your bindings. If you cannot read either, say so and stop.
    in a lane the agent owns (see the lane rules), it has no assignee, and it is not at ready to start,
    in progress or in code review (those belong to the build runner).
 2. Drop any card that something is already working: a comment or change from the agent in the last
-   30 minutes, or an active worker for it.
+   30 minutes, or an active worker for it. Also drop:
+   - any card that carries the hold tag named in your bindings, or whose parent carries it. Held work
+     waits for the owner to take the tag off. A project with no hold tag holds nothing;
+   - in the Intake and Delivery lists, any card that has a parent. Stories there move with their
+     request: only parent and standalone cards are the agent's turn.
 3. Sort what is left into two groups.
    - MISSED: the card entered its lane on or after the cutover date. Take all of them.
    - EXISTING: the card was in its lane before the cutover date. Take at most 5 across the project
@@ -22,7 +26,7 @@ your bindings. If you cannot read either, say so and stop.
    card there is being worked.
 
 Report only what you handled: card, lane, MISSED or EXISTING, and what happened. Add one line with how
-many EXISTING cards remain per lane. If you handled nothing and none remain, your whole final message
+many EXISTING cards remain per lane, and one with how many cards you dropped for the hold tag. If you handled nothing and none remain, your whole final message
 is exactly `NO_REPLY`.
 
 The rules for every run are in `process/cross-cutting.md`; you read them before this file. The three
