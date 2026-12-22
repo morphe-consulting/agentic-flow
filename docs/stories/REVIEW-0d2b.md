@@ -57,14 +57,27 @@ Review 1 (REQUEST_CHANGES, 9 findings) and what the second commit does about eac
    beside the workflow folder, makes relative links in `.claude/skills`, and which temporaries the flag
    applies to.
 
-Test evidence after the second commit (cloud workspace, Python 3.13, git 2.43): 208 tests, one failure,
-`test_no_machine_specific_home_paths_are_tracked` (home is /root there). 29 are new in `SkillsOwnCopy`
-and one in `SkillsOwn`. Mutation checks rerun: 48 guards of this change, 47 failed a test, among them one
-for each of findings 1 to 8; the survivor is the early opening of the record in a resume with only the
-notice left. No JavaScript changed, so the Node suite was not rerun.
+Review 2 (the runner logged `invalid_review_verdict`; the text is HALT_REWORK, safety, 9 findings). Under
+the owner's process a second rejection goes to him; he chose on 2026-12-22 to have all nine fixed and then
+to decide on the merge without a third review. The third commit:
+1. Temporaries are told by the exact names on disk; an entry differing only in case from a listed name's
+   temporary is a refusal, in a copy and in a resume.
+2. A temporary is cleaned up after a failed copy only once this run has made it.
+3. The notices file is opened as a regular file, without following a link or waiting on a pipe.
+4. Unreadable skill folders, `core.symlinks` false and a bad `backups` folder are gathered with every
+   other obstacle; the abandon hint is added in a resume.
+5. A special file named `.own-tmp-*` is left out of the blocked check only when this run sets it aside;
+   an unlisted one is blocked in the copy and in the unchanged second run alike.
+6. A marker the JSON parser cannot take (deep nesting, bad bytes) is a refusal.
+7. The umask test goes through the whole-difference helper.
+8. Both launchers, in all three forms, make a real copy with `--set-aside-temporaries` from a second
+   installation in a temporary folder, with the project, sentinel, record and the checkout's own
+   `backups` compared.
+9. A resume with only the notice left, with the record unopenable: exit 3, nothing changed.
 
-Grooming record: one round on revision 1 (Claude not ready, size 5; Codex not ready, size 8). The owner
-decided D16, D17 and D18 on 2026-12-22; revision 2 was not groomed again. A second rejection goes to the
-owner.
+Test evidence after the third commit (cloud workspace, Python 3.13, git 2.43): 215 tests, one failure,
+`test_no_machine_specific_home_paths_are_tracked` (home is /root there). Mutation checks: 54 guards of
+this change, 53 failed a test; the survivor removes the regular-file test on the notices file, which the
+non-blocking open makes redundant for a pipe.
 
-Rework count in this cycle: 1. Changed files: 6.
+Rework count in this cycle: 2. Changed files: 6. No third review was run.

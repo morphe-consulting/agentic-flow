@@ -96,6 +96,7 @@ refusal other than "the marker exists"; and
 - the notice's text cannot be read; something other than a regular file is at the notice's path;
   anything at all is at `.claude/skills/BMAD-NOTICE.md`;
 - `.own-in-progress.new` or `.BMAD-NOTICE.md.new` exists and is not a regular file;
+- an entry of `.agents/skills` differs only in case from the temporary of a listed name;
 - copy mode without `--set-aside-temporaries`: anything exists at the temporary of a listed name. The
   message names each and the flag;
 - resume mode: the temporary of a listed name exists and is not a real folder.
@@ -135,7 +136,10 @@ C6. **Never touched.** Everything in the project except: the top-level links 0d2
 listed names; and the folders `.claude`, `.claude/skills`, `.agents`, `.agents/skills`, which may be
 created. A regular working file left by an earlier run is removed and made anew, never written in place
 (a test hard-links one to a file outside the project). Any other `.own-tmp-*` is left as it is and named
-in the output with the note that `git add` would include it; it does not change the exit code. Every
+in the output with the note that `git add` would include it; a folder, file or link of that name does not
+change the exit code, while a special file there is a blocked name as in 0d2a, in every run. An entry
+whose name differs only in case from a listed name's temporary is a refusal (C2): on a filesystem that
+ignores case it would answer to that name. Every
 test compares the whole project and a sentinel folder outside it, before and after, against the whole
 difference the test states.
 
