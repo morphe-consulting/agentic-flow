@@ -169,6 +169,7 @@ bot needs and how to add them.
 | `afp pace` | The pacer: how fast the bots may start work now, and why. `--refresh` reads the accounts now; `--json` prints the raw figures |
 | `afp overnight on` / `off` / `status` | Let the bots run outside working hours. `on` lasts until the next working day; `--until TIME` and `--project NAME` narrow it |
 | `afp hours` | Show what the working-hours gate would change on this machine's automations. `--apply` changes them (after a backup); `--restore` puts them back |
+| `afp guard` | The machine guard: show the agent sessions and what ended sessions left running. `--apply` stops leftovers; `install` runs that every 10 minutes; `uninstall`; `status` |
 | `afp workflow models` | Which Codex version each tier means on this machine; `--refresh` asks Codex again |
 | `afp uninstall` | Remove the Stop hook and the `afp` command; `--purge` also removes the saved answers |
 
@@ -210,6 +211,33 @@ The rules these commands carry out are in `workflow/POLICY.md`, which every agen
 - **Dynamic or fixed.** With `limits.worker_limits` set to `dynamic` (the default) the pacer decides
   and there is no daily count. Set it to `static` to use `limits.daily_workers` and
   `limits.workers_per_run` as fixed numbers; the pacer then only pauses them.
+
+## The machine guard
+
+The agent runner ends the agent when it closes a session. What the agent started in another process
+group (a local test server, a build helper, a headless browser) keeps running and keeps its memory, for
+days. `afp guard` deals with that on the machine where the bots run.
+
+- **`afp guard`** looks and changes nothing: the open agent sessions and whether each has been idle, the
+  leftovers by worktree, and what `--apply` would stop now.
+- **`afp guard --apply`** asks a leftover to stop once it has been seen as one for 30 minutes, and kills
+  it if it is still there five minutes after being asked. Each signal is written to `guard.log` in the
+  runner's folder (no command lines).
+- **`afp guard install`** runs `--apply` every 10 minutes (a macOS launch agent; elsewhere it prints the
+  cron line). `afp guard uninstall` removes it, and so does `afp uninstall`. No other command installs it.
+  Run `afp guard` by hand first and read what it lists.
+
+A **leftover** is a process of yours with no terminal, working in a worktree under `guard.workspaces`
+(default `~/orca/workspaces`), whose parents have all exited back to the system's first process, where
+the orphan at the top was itself working in a worktree, and where no agent and no terminal is working in
+those worktrees. Never stopped: anything under a Claude or Codex process however it was started, anything
+with a terminal or below one, the runner itself, tmux, ssh and similar shared programs with what they
+run, another user's processes, and any command matching a pattern in `guard.keep`. If the process list,
+the working folders or the settings cannot be read, the run stops and signals nothing.
+
+Settings: `guard.workspaces`, `guard.leftover_minutes` (30), `guard.idle_minutes` (30, used only to
+report idle sessions), `guard.keep` (patterns, for example `afp config set guard.keep '["storybook"]'`).
+The guard does not close idle sessions; it reports them.
 
 ## Models
 

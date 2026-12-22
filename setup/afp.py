@@ -1275,7 +1275,7 @@ def _has_module(name):
     return importlib.util.find_spec(name) is not None
 
 
-SCRIPTS = {"pace": "pace.py", "overnight": "overnight.py", "hours": "apply-hours.py"}
+SCRIPTS = {"pace": "pace.py", "overnight": "overnight.py", "hours": "apply-hours.py", "guard": "guard.py"}
 
 
 def cmd_script(a):
@@ -1284,7 +1284,7 @@ def cmd_script(a):
     if a.cmd == "overnight" and not args:
         args = ["status"]
     folder = pathlib.Path(af.runner_dir(af.load()))
-    if not folder.is_dir():
+    if not folder.is_dir() and not (a.cmd == "guard" and args == ["uninstall"]):   # removing the schedule needs no runner
         bad(f"the agent runner's folder ({folder}) is not on this machine: afp {a.cmd} works where the bots run")
         return 1
     return subprocess.run([sys.executable, str(REPO / "scripts" / SCRIPTS[a.cmd]), *args]).returncode
@@ -1293,6 +1293,7 @@ def cmd_script(a):
 def cmd_uninstall(a):
     run([sys.executable, str(REPO / "scripts" / "install-stop-hook.py"), "--remove"])
     ok("Stop hook removed")
+    run([sys.executable, str(REPO / "scripts" / "guard.py"), "uninstall"])   # a schedule left behind would go on stopping processes
     for f in (af.HOME / ".local" / "bin" / "afp", af.HOME / ".local" / "bin" / "afp.cmd"):
         if f.exists():
             f.unlink(); ok(f"removed {f}")
@@ -1334,12 +1335,18 @@ def main():
     wf.add_argument("args", nargs=argparse.REMAINDER)
     for name, text in (("pace", "the pacer: how fast the bots may start work now, and why (--refresh, --json)"),
                        ("overnight", "let the bots run outside working hours: on [--project NAME] [--until TIME] | off | status"),
-                       ("hours", "put the working-hours gate on this machine's automations: dry run, --apply, --restore")):
+                       ("hours", "put the working-hours gate on this machine's automations: dry run, --apply, --restore"),
+                       ("guard", "stop what ended agent sessions left running: look only, --apply, install | uninstall | status")):
         sp = sub.add_parser(name, help=text)
         sp.add_argument("args", nargs=argparse.REMAINDER)
     x = sub.add_parser("uninstall", help="remove the Stop hook and the afp command")
     x.add_argument("--purge", action="store_true", help="also delete the saved settings")
-    a = ap.parse_args()
+    if len(sys.argv) > 2 and sys.argv[1] in SCRIPTS and sys.argv[2] not in ("-h", "--help"):
+        # These pass everything on to their script. argparse refuses a first argument that starts with a
+        # dash there (`afp hours --apply`), so they are taken before it.
+        a = argparse.Namespace(cmd=sys.argv[1], args=sys.argv[2:])
+    else:
+        a = ap.parse_args()
     if a.cmd == "project" and a.action == "setup":
         a.path, a.name = a.name, a.pname
     if a.cmd == "project" and a.action in ("add", "remove") and not a.name:
@@ -1348,7 +1355,7 @@ def main():
         ap.error("config get/set needs a KEY")
     fn = {"install": cmd_install, "status": cmd_status, "update": cmd_update, "project": cmd_project,
           "config": cmd_config, "uninstall": cmd_uninstall, "connectors": cmd_connectors, "workflow": cmd_workflow,
-          "pace": cmd_script, "overnight": cmd_script, "hours": cmd_script}[a.cmd]
+          "pace": cmd_script, "overnight": cmd_script, "hours": cmd_script, "guard": cmd_script}[a.cmd]
     try:
         sys.exit(fn(a))
     except BrokenPipeError:
