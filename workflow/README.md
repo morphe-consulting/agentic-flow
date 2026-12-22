@@ -132,6 +132,32 @@ In both cases:
 
 It does not commit. It ends with the `git add` to run; commit, then `skills check` should exit 0.
 
+`agentic-flow skills machine check|retire|restore` (also through `afp workflow`) deals with the BMAD
+skills that machine set-up links into `~/.claude/skills` and `~/.agents/skills`. Claude Code prefers
+those over a project's own skill of the same name, so they are removed once every project carries its
+own: the step after each project has been converted with `skills own` and committed.
+
+- It reads the recorded projects itself, from afp's settings file, and every recorded project is
+  checked whatever else is given; `--project PATH` adds one that is not recorded. A project is ready
+  when `skills check` passes there.
+- `skills machine check` changes nothing. It lists the machine's BMAD links, says of each project
+  whether it is ready and why not, and lists for each ready project the skills whose own copy differs
+  from this workflow's (the project's copy is the one in use). exit 0 when every project is ready.
+- `skills machine retire [--except NAME-OR-PATH] [--dry-run]` refuses unless every project is ready or
+  named with `--except` (a recorded project by its name, any project by its path). It then removes
+  every BMAD link this installer made, and only those: a real folder, a file or a link that leads
+  elsewhere is left alone. It records each removal under `backups/` and marks the machine retired in
+  `machine-skills.json` in the state folder; from then on `globals` makes no BMAD links (the workflow's
+  own two skills and the imported skills are still linked). An excepted project, and any folder never
+  set up with the workflow, has no machine-provided `/bmad-*` skills afterwards; skills of its own are
+  untouched.
+- `skills machine restore` puts the links back where their paths are free and removes the retired
+  state. It needs `globals` to have been run from this checkout.
+- The links can come back on a retired machine in two ways: `globals` run from an earlier checkout that
+  predates this command, and `init` run on the home folder. `check` then shows them beside "retired",
+  and `retire` removes them again.
+- exit 0: done. exit 1: a step failed; run it again. exit 3: refused, with every reason named.
+
 `init` adds no workflow skill to a project that has its own BMAD skills (one real `bmad-*` skill is
 enough): it leaves that project's skill folders as they are, and only gives a real `.claude/skills`
 skill a relative link in `.agents/skills` when the name is free there. `init` links no skills where
