@@ -118,7 +118,8 @@ def cpu_seconds(text):
     return days * 86400 + parts[0] * 3600 + parts[1] * 60 + parts[2]
 
 
-PS_LINE = re.compile(r"\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\w{3}\s+\w{3}\s+\d+\s+[\d:]+\s+\d{4})\s+([\d:.-]+)\s+(.*)$")
+# macOS prints the uid of `nobody` as -2.
+PS_LINE = re.compile(r"\s*(\d+)\s+(\d+)\s+(-?\d+)\s+(\S+)\s+(\w{3}\s+\w{3}\s+\d+\s+[\d:]+\s+\d{4})\s+([\d:.-]+)\s+(.*)$")
 
 
 def parse_ps(text, names):
