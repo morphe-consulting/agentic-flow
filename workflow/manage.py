@@ -6,6 +6,10 @@ import sys
 if sys.argv[1:2]==['test-tier']:
     import os;sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
     import test_tiers;sys.exit(test_tiers.main(sys.argv[2:]))
+if sys.argv[1:2]==['skills']:
+    # `skills check` writes nothing anywhere, so no bytecode either: the packages imported below may live
+    # inside the very project it is asked to check (a virtual environment there).
+    sys.dont_write_bytecode=True
 import argparse
 import datetime
 import errno
@@ -375,11 +379,11 @@ def _walk_tree(top):
                 else: yield rel, 'gitfile'
                 continue
             if (is_dir and item.name == '__pycache__') or (regular and cache_file(item.name)): continue
-            if item.name == '.git':
+            if link: yield rel, 'link'      # whatever its name: a link called .git is a link, not a repository
+            elif item.name == '.git':
                 yield rel, 'git'
                 if is_dir: stack.append((Path(item.path), True))
                 else: yield rel, 'gitfile'
-            elif link: yield rel, 'link'
             elif is_dir: stack.append((Path(item.path), False))
             elif regular: yield rel, 'file'
             else: yield rel, 'special'
@@ -482,6 +486,8 @@ def _committed_state(project, classified):
     loose = []
     for path, kind in sorted(disk.items()):
         if path not in commit or kind == 'gitfile':
+            # Not in the commit, so there is nothing to compare; it must still be readable to have been inspected.
+            if kind == 'file' and not os.access(base/path, os.R_OK): state['unreadable'].append(f'{path}: cannot be read')
             loose.append(path); continue
         mode, oid = commit[path]; full = base/path
         try:

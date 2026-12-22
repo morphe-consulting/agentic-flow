@@ -544,12 +544,14 @@ class SkillsCase(unittest.TestCase):
         else: self.assertEqual(code,1 if report['reasons'] else 0)
         if expect is not None: self.assertEqual(report.get('reasons'),expect,self.output)
         return report
-    def command(self,*args,project=None,admin=None,timeout=60):
+    def command(self,*args,project=None,admin=None,timeout=60,pythonpath=None):
         # The command as a user runs it, in its own process, with a time limit and the same no-write proof.
         project=Path(project or self.project)
         admin=admin or ([project/'.git'] if os.path.isdir(project/'.git') else [])
         before=(_snapshot(project),[_admin(a) for a in admin],_snapshot(SOURCE/'backups'))
-        run=subprocess.run([sys.executable,*args],capture_output=True,text=True,timeout=timeout,env=self.child_env())
+        env=self.child_env()
+        if pythonpath: env['PYTHONPATH']=str(pythonpath)
+        run=subprocess.run([sys.executable,*args],capture_output=True,text=True,timeout=timeout,env=env)
         self.assertEqual(before,(_snapshot(project),[_admin(a) for a in admin],_snapshot(SOURCE/'backups')),run.stdout+run.stderr)
         self.assertNotIn('"changes"',run.stdout+run.stderr);self.assertNotIn('Traceback',run.stdout+run.stderr)
         return run
@@ -794,6 +796,26 @@ class SkillsCommitted(SkillsCase):
         os.remove(P/'.git/objects'/oid[:2]/oid[2:])                    # the file on disk still has that id
         self.assertEqual(m._blob_id((P/self.S/'SKILL.md').read_bytes(),40),oid)
         self.check(expect=['git-failed']);self.assertIn('cannot be read',self.output)
+    def test_an_unreadable_file_that_is_not_committed_is_also_an_inspection_failure(self):
+        P=self.healthy();(P/self.S/'new.md').write_text('x');(P/'.gitignore').write_text('*.secret\n');(P/self.S/'k.secret').write_text('x')
+        access=os.access
+        def denied(path,mode,**kw): return False if str(path).endswith(('new.md','k.secret')) else access(path,mode,**kw)
+        with mock.patch.object(m.os,'access',denied): report=self.check(expect=['uncommitted','ignored','inspection-failed'])
+        self.assertEqual(report['inspection_errors'],[self.S+'/k.secret: cannot be read',self.S+'/new.md: cannot be read'])
+    def test_a_link_named_git_inside_a_skill_is_a_link_not_a_repository(self):
+        P=self.healthy();(self.base/'elsewhere.git').mkdir();os.symlink(str(self.base/'elsewhere.git'),P/self.S/'.git')
+        report=self.reasons('nested-outside-link','uncommitted')
+        self.assertEqual(report['nested_outside_links'],[self.S+'/.git']);self.assertEqual(report['nested_repositories'],[])
+        self.assertEqual(self.paths(report,'uncommitted'),[self.S+'/.git'])
+    def test_the_command_writes_no_bytecode_for_packages_that_live_in_the_project(self):
+        # The workflow's own packages, without caches, inside the project being checked (a virtual environment there).
+        import tomlkit,yaml
+        P=self.healthy();site=P/'venv/site';skip=shutil.ignore_patterns('__pycache__','*.pyc')
+        for module in (tomlkit,yaml): shutil.copytree(Path(module.__file__).parent,site/Path(module.__file__).parent.name,ignore=skip)
+        (P/'.gitignore').write_text('venv/\n');self.commit()
+        run=self.command(str(SOURCE/'manage.py'),'skills','check',str(P),pythonpath=site)   # compares the whole project before and after
+        self.assertEqual(run.returncode,0,run.stdout+run.stderr)
+        self.assertEqual([str(p) for p in site.rglob('__pycache__')],[])
     def test_an_unlistable_folder_hides_only_itself(self):
         P=self.healthy();(P/'.agents/skills/bmad-b/loose.md').write_text('x');real_scan=os.scandir
         def scan(path):
@@ -984,6 +1006,7 @@ class SkillsInit(SkillsCase):
         project=project or self.project;before={f:_snapshot(project/f) for f in m.SKILL_FOLDERS}
         self.init(project);after={f:_snapshot(project/f) for f in m.SKILL_FOLDERS}
         _,second=self.init(project);self.assertEqual(second.changes,[])
+        self.assertEqual({f:_snapshot(project/f) for f in m.SKILL_FOLDERS},after)   # the second run changed nothing on disk either
         for folder in m.SKILL_FOLDERS:   # everything that was there is as it was
             self.assertEqual({k:v for k,v in after[folder].items() if k in before[folder]},before[folder])
         return {f:sorted(set(after[f])-set(before[f])) for f in m.SKILL_FOLDERS}
@@ -1012,7 +1035,9 @@ class SkillsInit(SkillsCase):
         self.real('.claude/skills','bmad-a');stale=self.link('.claude/skills','bmad-b',str(old/'skills/bmad-b'))
         m.globals_setup(m.Writer());self.twice()
         self.assertEqual(os.readlink(stale),str(old/'skills/bmad-b'))
-        self.assertEqual(m.classify_skills(self.project)['.claude/skills']['entries']['installer-link'],['bmad-b'])
+        report=self.reasons('installer-link')                       # the full report, with its no-write proof and exit 1
+        self.assertEqual(report['folders']['.claude/skills']['entries']['installer-link'],['bmad-b'])
+        self.assertIn('installer-link: bmad-b',self.output);self.assertEqual(os.readlink(stale),str(old/'skills/bmad-b'))
     def test_unreadable_skill_folder_gets_no_skills_because_ownership_is_unknown(self):
         self.real('.agents/skills','bmad-own');self.link('.claude/skills','bmad-b',str(self.base/'old/skills/bmad-b'))
         real_scan=os.scandir
