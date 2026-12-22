@@ -40,8 +40,10 @@ module lanes, or production cutover milestones.
 
 Either Claude or Codex may implement. Use the same BMAD planning, readiness,
 grooming, test-first, implementation, review, and retrospective sequence.
-Use the shared skill baseline at ~/.local/share/agentic-flow/skills when
-a same-named local skill differs; retain project customizations from _bmad/custom.
+Use the BMAD skills installed in the project, and treat that set as complete. Only
+where a project has no BMAD skills at all (for example a folder not yet set up), use
+the workflow's own copy: ~/.local/share/agentic-flow/skills, or the plugin's skills in
+a cloud session. Retain project customizations from _bmad/custom.
 Prefer bmad-build-auto over its deprecated bmad-dev-auto alias for automated work.
 For ordinary coding, choose the relevant workflow rather than starting an
 unattended loop automatically. Read-only questions do not require project setup.
