@@ -1,0 +1,1013 @@
+{
+ "align": {
+  ".agents": [
+   "dir"
+  ],
+  ".agents/skills": [
+   "dir"
+  ],
+  ".agents/skills/agentic-flow": [
+   "link",
+   "<ROOT>/skills/agentic-flow"
+  ],
+  ".agents/skills/bmad-a": [
+   "link",
+   "<ROOT>/skills/bmad-a"
+  ],
+  ".agents/skills/bmad-b": [
+   "link",
+   "<ROOT>/skills/bmad-b"
+  ],
+  ".agents/skills/executable-workflow": [
+   "link",
+   "<ROOT>/skills/executable-workflow"
+  ],
+  ".bmad-align": [
+   "dir"
+  ],
+  ".bmad-align/qa-runner.cjs": [
+   "file",
+   420,
+   "0267ac92df50041604a0e4928c9fe2e64031c4ff87f5f5ef8f33c7f1c1427f37"
+  ],
+  ".bmad-loop": [
+   "dir"
+  ],
+  ".bmad-loop/bmad_loop_hook.py": [
+   "file",
+   420,
+   "6d36d3fecf8feb5e365a1540fb6d79e2011f2c86c021fbc3d3d9afa4d0cce878"
+  ],
+  ".bmad-loop/policy.toml": [
+   "file",
+   420,
+   "cb8bd37cb1caebc893f935b108bc9b339d4e431c13df259d05aec0855899aca9"
+  ],
+  ".bmad-loop/profiles": [
+   "dir"
+  ],
+  ".bmad-loop/profiles/executable-review.toml": [
+   "file",
+   420,
+   "ca7edd25c12416fec57cf933e5b0d0e3d3d2c9671dfd2450547ed54b662e5623"
+  ],
+  ".claude": [
+   "dir"
+  ],
+  ".claude/settings.json": [
+   "file",
+   420,
+   "36f6b8df239be1d946e861078dfd3ac0eb60edce100ca7b4376b1f43c7ba87b6"
+  ],
+  ".claude/skills": [
+   "dir"
+  ],
+  ".claude/skills/agentic-flow": [
+   "link",
+   "<ROOT>/skills/agentic-flow"
+  ],
+  ".claude/skills/bmad-a": [
+   "link",
+   "<ROOT>/skills/bmad-a"
+  ],
+  ".claude/skills/bmad-b": [
+   "link",
+   "<ROOT>/skills/bmad-b"
+  ],
+  ".claude/skills/executable-workflow": [
+   "link",
+   "<ROOT>/skills/executable-workflow"
+  ],
+  ".codex": [
+   "dir"
+  ],
+  ".codex/hooks.json": [
+   "file",
+   420,
+   "36f6b8df239be1d946e861078dfd3ac0eb60edce100ca7b4376b1f43c7ba87b6"
+  ],
+  ".executable-workflow.json": [
+   "file",
+   420,
+   "491024fa0c1813e6af43ba5d10033294c3efbe369f45bc6f00b34647a1fae799"
+  ],
+  "AGENTS.md": [
+   "file",
+   420,
+   "4061a5c61d204b4585d6b480f4b5a0bf3391d3b9b73aa794c9f3930fa68fdde0"
+  ],
+  "CLAUDE.md": [
+   "file",
+   420,
+   "4061a5c61d204b4585d6b480f4b5a0bf3391d3b9b73aa794c9f3930fa68fdde0"
+  ],
+  "_bmad": [
+   "dir"
+  ],
+  "_bmad/config.toml": [
+   "file",
+   420,
+   "7060af47636281a974ce9e35dddaa008aaba38ae02c786be9af2c2cb2c21ff54"
+  ],
+  "_bmad/custom": [
+   "dir"
+  ],
+  "_bmad/custom/bmad-build-auto.toml": [
+   "file",
+   420,
+   "41579fccee869d1b0a7fb95829afb82716c1e61efa9bdb62a397686ab7a9becb"
+  ],
+  "_bmad/custom/bmad-code-review.toml": [
+   "file",
+   420,
+   "4bcc9083fb8cd68e26302ede2d6a8d1a6d733dbac3d11c285c441385172c6ced"
+  ]
+ },
+ "custom": {
+  ".agentic-flow.json": [
+   "file",
+   420,
+   "491024fa0c1813e6af43ba5d10033294c3efbe369f45bc6f00b34647a1fae799"
+  ],
+  ".agents": [
+   "dir"
+  ],
+  ".agents/skills": [
+   "dir"
+  ],
+  ".agents/skills/agentic-flow": [
+   "link",
+   "<ROOT>/skills/agentic-flow"
+  ],
+  ".agents/skills/bmad-a": [
+   "link",
+   "<ROOT>/skills/bmad-a"
+  ],
+  ".agents/skills/bmad-b": [
+   "link",
+   "<ROOT>/skills/bmad-b"
+  ],
+  ".agents/skills/executable-workflow": [
+   "link",
+   "<ROOT>/skills/executable-workflow"
+  ],
+  ".bmad-loop": [
+   "dir"
+  ],
+  ".bmad-loop/bmad_loop_hook.py": [
+   "file",
+   420,
+   "6d36d3fecf8feb5e365a1540fb6d79e2011f2c86c021fbc3d3d9afa4d0cce878"
+  ],
+  ".bmad-loop/policy.toml": [
+   "file",
+   420,
+   "cb8bd37cb1caebc893f935b108bc9b339d4e431c13df259d05aec0855899aca9"
+  ],
+  ".bmad-loop/profiles": [
+   "dir"
+  ],
+  ".bmad-loop/profiles/executable-review.toml": [
+   "file",
+   420,
+   "ca7edd25c12416fec57cf933e5b0d0e3d3d2c9671dfd2450547ed54b662e5623"
+  ],
+  ".claude": [
+   "dir"
+  ],
+  ".claude/settings.json": [
+   "file",
+   420,
+   "36f6b8df239be1d946e861078dfd3ac0eb60edce100ca7b4376b1f43c7ba87b6"
+  ],
+  ".claude/skills": [
+   "dir"
+  ],
+  ".claude/skills/agentic-flow": [
+   "link",
+   "<ROOT>/skills/agentic-flow"
+  ],
+  ".claude/skills/bmad-a": [
+   "link",
+   "<ROOT>/skills/bmad-a"
+  ],
+  ".claude/skills/bmad-b": [
+   "link",
+   "<ROOT>/skills/bmad-b"
+  ],
+  ".claude/skills/executable-workflow": [
+   "link",
+   "<ROOT>/skills/executable-workflow"
+  ],
+  ".codex": [
+   "dir"
+  ],
+  ".codex/hooks.json": [
+   "file",
+   420,
+   "36f6b8df239be1d946e861078dfd3ac0eb60edce100ca7b4376b1f43c7ba87b6"
+  ],
+  "AGENTS.md": [
+   "file",
+   420,
+   "4061a5c61d204b4585d6b480f4b5a0bf3391d3b9b73aa794c9f3930fa68fdde0"
+  ],
+  "CLAUDE.md": [
+   "file",
+   420,
+   "4061a5c61d204b4585d6b480f4b5a0bf3391d3b9b73aa794c9f3930fa68fdde0"
+  ],
+  "_bmad": [
+   "dir"
+  ],
+  "_bmad/config.toml": [
+   "file",
+   420,
+   "87983d189ce697ef3acaa480111b4aa687289c4123d74e0820e68040251ccd6a"
+  ],
+  "_bmad/custom": [
+   "dir"
+  ],
+  "_bmad/custom/bmad-build-auto.toml": [
+   "file",
+   420,
+   "e622b6b3922368e27966939db32f8430a60e745f244cc99a758e2b1f56ef9f06"
+  ],
+  "_bmad/custom/bmad-build-auto.user.toml": [
+   "file",
+   420,
+   "8252e55a98cfcfd62d2be8bbb4f25274caa684477d3954b746c95ace4c9301c3"
+  ],
+  "_bmad/custom/bmad-code-review.toml": [
+   "file",
+   420,
+   "325c7237bbb57663cc0ac491899d97cda22025fb93cc0a0874814d1c04e5bd4e"
+  ]
+ },
+ "empty": {
+  ".agentic-flow.json": [
+   "file",
+   420,
+   "491024fa0c1813e6af43ba5d10033294c3efbe369f45bc6f00b34647a1fae799"
+  ],
+  ".agents": [
+   "dir"
+  ],
+  ".agents/skills": [
+   "dir"
+  ],
+  ".agents/skills/agentic-flow": [
+   "link",
+   "<ROOT>/skills/agentic-flow"
+  ],
+  ".agents/skills/bmad-a": [
+   "link",
+   "<ROOT>/skills/bmad-a"
+  ],
+  ".agents/skills/bmad-b": [
+   "link",
+   "<ROOT>/skills/bmad-b"
+  ],
+  ".agents/skills/executable-workflow": [
+   "link",
+   "<ROOT>/skills/executable-workflow"
+  ],
+  ".bmad-loop": [
+   "dir"
+  ],
+  ".bmad-loop/bmad_loop_hook.py": [
+   "file",
+   420,
+   "6d36d3fecf8feb5e365a1540fb6d79e2011f2c86c021fbc3d3d9afa4d0cce878"
+  ],
+  ".bmad-loop/policy.toml": [
+   "file",
+   420,
+   "cb8bd37cb1caebc893f935b108bc9b339d4e431c13df259d05aec0855899aca9"
+  ],
+  ".bmad-loop/profiles": [
+   "dir"
+  ],
+  ".bmad-loop/profiles/executable-review.toml": [
+   "file",
+   420,
+   "ca7edd25c12416fec57cf933e5b0d0e3d3d2c9671dfd2450547ed54b662e5623"
+  ],
+  ".claude": [
+   "dir"
+  ],
+  ".claude/settings.json": [
+   "file",
+   420,
+   "36f6b8df239be1d946e861078dfd3ac0eb60edce100ca7b4376b1f43c7ba87b6"
+  ],
+  ".claude/skills": [
+   "dir"
+  ],
+  ".claude/skills/agentic-flow": [
+   "link",
+   "<ROOT>/skills/agentic-flow"
+  ],
+  ".claude/skills/bmad-a": [
+   "link",
+   "<ROOT>/skills/bmad-a"
+  ],
+  ".claude/skills/bmad-b": [
+   "link",
+   "<ROOT>/skills/bmad-b"
+  ],
+  ".claude/skills/executable-workflow": [
+   "link",
+   "<ROOT>/skills/executable-workflow"
+  ],
+  ".codex": [
+   "dir"
+  ],
+  ".codex/hooks.json": [
+   "file",
+   420,
+   "36f6b8df239be1d946e861078dfd3ac0eb60edce100ca7b4376b1f43c7ba87b6"
+  ],
+  "AGENTS.md": [
+   "file",
+   420,
+   "4061a5c61d204b4585d6b480f4b5a0bf3391d3b9b73aa794c9f3930fa68fdde0"
+  ],
+  "CLAUDE.md": [
+   "file",
+   420,
+   "4061a5c61d204b4585d6b480f4b5a0bf3391d3b9b73aa794c9f3930fa68fdde0"
+  ],
+  "_bmad": [
+   "dir"
+  ],
+  "_bmad/config.toml": [
+   "file",
+   420,
+   "d10e328ce116fa4627c50032bbda2ce43ffb7ef398660984473a6c7abaaf9af9"
+  ],
+  "_bmad/custom": [
+   "dir"
+  ],
+  "_bmad/custom/bmad-build-auto.toml": [
+   "file",
+   420,
+   "41579fccee869d1b0a7fb95829afb82716c1e61efa9bdb62a397686ab7a9becb"
+  ],
+  "_bmad/custom/bmad-code-review.toml": [
+   "file",
+   420,
+   "4bcc9083fb8cd68e26302ede2d6a8d1a6d733dbac3d11c285c441385172c6ced"
+  ]
+ },
+ "existing": {
+  ".agentic-flow.json": [
+   "file",
+   420,
+   "491024fa0c1813e6af43ba5d10033294c3efbe369f45bc6f00b34647a1fae799"
+  ],
+  ".agents": [
+   "dir"
+  ],
+  ".agents/skills": [
+   "dir"
+  ],
+  ".agents/skills/agentic-flow": [
+   "link",
+   "<ROOT>/skills/agentic-flow"
+  ],
+  ".agents/skills/bmad-a": [
+   "link",
+   "<ROOT>/skills/bmad-a"
+  ],
+  ".agents/skills/bmad-b": [
+   "link",
+   "<ROOT>/skills/bmad-b"
+  ],
+  ".agents/skills/executable-workflow": [
+   "link",
+   "<ROOT>/skills/executable-workflow"
+  ],
+  ".bmad-loop": [
+   "dir"
+  ],
+  ".bmad-loop/bmad_loop_hook.py": [
+   "file",
+   420,
+   "6d36d3fecf8feb5e365a1540fb6d79e2011f2c86c021fbc3d3d9afa4d0cce878"
+  ],
+  ".bmad-loop/policy.toml": [
+   "file",
+   420,
+   "cb8bd37cb1caebc893f935b108bc9b339d4e431c13df259d05aec0855899aca9"
+  ],
+  ".bmad-loop/profiles": [
+   "dir"
+  ],
+  ".bmad-loop/profiles/executable-review.toml": [
+   "file",
+   420,
+   "ca7edd25c12416fec57cf933e5b0d0e3d3d2c9671dfd2450547ed54b662e5623"
+  ],
+  ".claude": [
+   "dir"
+  ],
+  ".claude/settings.json": [
+   "file",
+   420,
+   "0d478b59d6a09a05e395fd626adbde8b16a70d3d99e46b5825d0bb9b9c5e6c2b"
+  ],
+  ".claude/skills": [
+   "dir"
+  ],
+  ".claude/skills/agentic-flow": [
+   "link",
+   "<ROOT>/skills/agentic-flow"
+  ],
+  ".claude/skills/bmad-a": [
+   "link",
+   "<ROOT>/skills/bmad-a"
+  ],
+  ".claude/skills/bmad-b": [
+   "link",
+   "<ROOT>/skills/bmad-b"
+  ],
+  ".claude/skills/executable-workflow": [
+   "link",
+   "<ROOT>/skills/executable-workflow"
+  ],
+  ".codex": [
+   "dir"
+  ],
+  ".codex/hooks.json": [
+   "file",
+   420,
+   "36f6b8df239be1d946e861078dfd3ac0eb60edce100ca7b4376b1f43c7ba87b6"
+  ],
+  "AGENTS.md": [
+   "file",
+   420,
+   "6db0fb4c83d7c3e7f4abf0641abd2a7c9145dfcef8830482feba4f24e491d947"
+  ],
+  "CLAUDE.md": [
+   "file",
+   420,
+   "3b8738d7f740066aeee8481a2446b66d4f993d76e716a0ee6b12fec16a68fe5e"
+  ],
+  "_bmad": [
+   "dir"
+  ],
+  "_bmad/config.toml": [
+   "file",
+   420,
+   "9866477de20f2836a70ab26db0599acc3c47827b69fa54ae234555ed9f60a077"
+  ],
+  "_bmad/custom": [
+   "dir"
+  ],
+  "_bmad/custom/bmad-build-auto.toml": [
+   "file",
+   420,
+   "41579fccee869d1b0a7fb95829afb82716c1e61efa9bdb62a397686ab7a9becb"
+  ],
+  "_bmad/custom/bmad-code-review.toml": [
+   "file",
+   420,
+   "4bcc9083fb8cd68e26302ede2d6a8d1a6d733dbac3d11c285c441385172c6ced"
+  ]
+ },
+ "leftover": {
+  ".agentic-flow.json": [
+   "file",
+   420,
+   "491024fa0c1813e6af43ba5d10033294c3efbe369f45bc6f00b34647a1fae799"
+  ],
+  ".agents": [
+   "dir"
+  ],
+  ".agents/skills": [
+   "dir"
+  ],
+  ".agents/skills/agentic-flow": [
+   "link",
+   "<ROOT>/skills/agentic-flow"
+  ],
+  ".agents/skills/bmad-a": [
+   "link",
+   "<ROOT>/skills/bmad-a"
+  ],
+  ".agents/skills/bmad-b": [
+   "link",
+   "<ROOT>/skills/bmad-b"
+  ],
+  ".agents/skills/deploy": [
+   "link",
+   "<PROJECT>/.claude/skills/deploy"
+  ],
+  ".agents/skills/executable-workflow": [
+   "link",
+   "<ROOT>/skills/executable-workflow"
+  ],
+  ".bmad-loop": [
+   "dir"
+  ],
+  ".bmad-loop/bmad_loop_hook.py": [
+   "file",
+   420,
+   "6d36d3fecf8feb5e365a1540fb6d79e2011f2c86c021fbc3d3d9afa4d0cce878"
+  ],
+  ".bmad-loop/policy.toml": [
+   "file",
+   420,
+   "cb8bd37cb1caebc893f935b108bc9b339d4e431c13df259d05aec0855899aca9"
+  ],
+  ".bmad-loop/profiles": [
+   "dir"
+  ],
+  ".bmad-loop/profiles/executable-review.toml": [
+   "file",
+   420,
+   "ca7edd25c12416fec57cf933e5b0d0e3d3d2c9671dfd2450547ed54b662e5623"
+  ],
+  ".claude": [
+   "dir"
+  ],
+  ".claude/settings.json": [
+   "file",
+   420,
+   "36f6b8df239be1d946e861078dfd3ac0eb60edce100ca7b4376b1f43c7ba87b6"
+  ],
+  ".claude/skills": [
+   "dir"
+  ],
+  ".claude/skills/agentic-flow": [
+   "link",
+   "<ROOT>/skills/agentic-flow"
+  ],
+  ".claude/skills/bmad-a": [
+   "link",
+   "<ROOT>/skills/bmad-a"
+  ],
+  ".claude/skills/bmad-b": [
+   "link",
+   "<ROOT>/skills/bmad-b"
+  ],
+  ".claude/skills/deploy": [
+   "dir"
+  ],
+  ".claude/skills/deploy/SKILL.md": [
+   "file",
+   420,
+   "9c28907304baca7560e922e94a6b03eb98f71601b9712461182f0d6e8117e0d7"
+  ],
+  ".claude/skills/deploy/resources": [
+   "dir"
+  ],
+  ".claude/skills/deploy/resources/r1.md": [
+   "file",
+   420,
+   "2c8b08da5ce60398e1f19af0e5dccc744df274b826abe585eaba68c525434806"
+  ],
+  ".claude/skills/deploy/scripts": [
+   "dir"
+  ],
+  ".claude/skills/deploy/scripts/run.sh": [
+   "file",
+   493,
+   "a8076d3d28d21e02012b20eaf7dbf75409a6277134439025f282e368e3305abf"
+  ],
+  ".claude/skills/executable-workflow": [
+   "link",
+   "<ROOT>/skills/executable-workflow"
+  ],
+  ".codex": [
+   "dir"
+  ],
+  ".codex/hooks.json": [
+   "file",
+   420,
+   "36f6b8df239be1d946e861078dfd3ac0eb60edce100ca7b4376b1f43c7ba87b6"
+  ],
+  "AGENTS.md": [
+   "file",
+   420,
+   "4061a5c61d204b4585d6b480f4b5a0bf3391d3b9b73aa794c9f3930fa68fdde0"
+  ],
+  "CLAUDE.md": [
+   "file",
+   420,
+   "4061a5c61d204b4585d6b480f4b5a0bf3391d3b9b73aa794c9f3930fa68fdde0"
+  ],
+  "_bmad": [
+   "dir"
+  ],
+  "_bmad/config.toml": [
+   "file",
+   420,
+   "5c3c79257be765293693356100a8bbd979ebe8031d7c99a86a88b08fa76ecef4"
+  ],
+  "_bmad/custom": [
+   "dir"
+  ],
+  "_bmad/custom/bmad-build-auto.toml": [
+   "file",
+   420,
+   "41579fccee869d1b0a7fb95829afb82716c1e61efa9bdb62a397686ab7a9becb"
+  ],
+  "_bmad/custom/bmad-code-review.toml": [
+   "file",
+   420,
+   "4bcc9083fb8cd68e26302ede2d6a8d1a6d733dbac3d11c285c441385172c6ced"
+  ]
+ },
+ "legacy": {
+  ".agentic-flow.json": [
+   "file",
+   420,
+   "491024fa0c1813e6af43ba5d10033294c3efbe369f45bc6f00b34647a1fae799"
+  ],
+  ".agents": [
+   "dir"
+  ],
+  ".agents/skills": [
+   "dir"
+  ],
+  ".agents/skills/agentic-flow": [
+   "link",
+   "<ROOT>/skills/agentic-flow"
+  ],
+  ".agents/skills/bmad-a": [
+   "link",
+   "<ROOT>/skills/bmad-a"
+  ],
+  ".agents/skills/bmad-b": [
+   "link",
+   "<ROOT>/skills/bmad-b"
+  ],
+  ".agents/skills/executable-workflow": [
+   "link",
+   "<ROOT>/skills/executable-workflow"
+  ],
+  ".bmad-loop": [
+   "dir"
+  ],
+  ".bmad-loop/bmad_loop_hook.py": [
+   "file",
+   420,
+   "6d36d3fecf8feb5e365a1540fb6d79e2011f2c86c021fbc3d3d9afa4d0cce878"
+  ],
+  ".bmad-loop/policy.toml": [
+   "file",
+   420,
+   "cb8bd37cb1caebc893f935b108bc9b339d4e431c13df259d05aec0855899aca9"
+  ],
+  ".bmad-loop/profiles": [
+   "dir"
+  ],
+  ".bmad-loop/profiles/executable-review.toml": [
+   "file",
+   420,
+   "ca7edd25c12416fec57cf933e5b0d0e3d3d2c9671dfd2450547ed54b662e5623"
+  ],
+  ".claude": [
+   "dir"
+  ],
+  ".claude/settings.json": [
+   "file",
+   420,
+   "36f6b8df239be1d946e861078dfd3ac0eb60edce100ca7b4376b1f43c7ba87b6"
+  ],
+  ".claude/skills": [
+   "dir"
+  ],
+  ".claude/skills/agentic-flow": [
+   "link",
+   "<ROOT>/skills/agentic-flow"
+  ],
+  ".claude/skills/bmad-a": [
+   "link",
+   "<ROOT>/skills/bmad-a"
+  ],
+  ".claude/skills/bmad-b": [
+   "link",
+   "<ROOT>/skills/bmad-b"
+  ],
+  ".claude/skills/executable-workflow": [
+   "link",
+   "<ROOT>/skills/executable-workflow"
+  ],
+  ".codex": [
+   "dir"
+  ],
+  ".codex/hooks.json": [
+   "file",
+   420,
+   "36f6b8df239be1d946e861078dfd3ac0eb60edce100ca7b4376b1f43c7ba87b6"
+  ],
+  "AGENTS.md": [
+   "file",
+   420,
+   "4061a5c61d204b4585d6b480f4b5a0bf3391d3b9b73aa794c9f3930fa68fdde0"
+  ],
+  "CLAUDE.md": [
+   "file",
+   420,
+   "4061a5c61d204b4585d6b480f4b5a0bf3391d3b9b73aa794c9f3930fa68fdde0"
+  ],
+  "_bmad": [
+   "dir"
+  ],
+  "_bmad/bmm": [
+   "dir"
+  ],
+  "_bmad/bmm/config.yaml": [
+   "file",
+   420,
+   "620d1a30719b6b4d95a71571a63c2c69c72ffbc024bd43898c553b98bd8cb6fd"
+  ],
+  "_bmad/config.toml": [
+   "file",
+   420,
+   "5efaa0662406d3a3f86e2663ae89e245e64af1910faf395cbd0b895b1c6013f0"
+  ],
+  "_bmad/custom": [
+   "dir"
+  ],
+  "_bmad/custom/bmad-build-auto.toml": [
+   "file",
+   420,
+   "41579fccee869d1b0a7fb95829afb82716c1e61efa9bdb62a397686ab7a9becb"
+  ],
+  "_bmad/custom/bmad-code-review.toml": [
+   "file",
+   420,
+   "4bcc9083fb8cd68e26302ede2d6a8d1a6d733dbac3d11c285c441385172c6ced"
+  ],
+  "_bmad/custom/config.toml": [
+   "file",
+   420,
+   "1725a96d57bdfe2747b6a34fcec7949db64f549ab3de1e3209c7b997923b42d3"
+  ]
+ },
+ "lock-other": {
+  ".agentic-flow.json": [
+   "file",
+   420,
+   "491024fa0c1813e6af43ba5d10033294c3efbe369f45bc6f00b34647a1fae799"
+  ],
+  ".agents": [
+   "dir"
+  ],
+  ".agents/skills": [
+   "dir"
+  ],
+  ".agents/skills/agentic-flow": [
+   "link",
+   "<ROOT>/skills/agentic-flow"
+  ],
+  ".agents/skills/bmad-a": [
+   "link",
+   "<ROOT>/skills/bmad-a"
+  ],
+  ".agents/skills/bmad-b": [
+   "link",
+   "<ROOT>/skills/bmad-b"
+  ],
+  ".agents/skills/executable-workflow": [
+   "link",
+   "<ROOT>/skills/executable-workflow"
+  ],
+  ".bmad-loop": [
+   "dir"
+  ],
+  ".bmad-loop/bmad_loop_hook.py": [
+   "file",
+   420,
+   "6d36d3fecf8feb5e365a1540fb6d79e2011f2c86c021fbc3d3d9afa4d0cce878"
+  ],
+  ".bmad-loop/policy.toml": [
+   "file",
+   420,
+   "cb8bd37cb1caebc893f935b108bc9b339d4e431c13df259d05aec0855899aca9"
+  ],
+  ".bmad-loop/profiles": [
+   "dir"
+  ],
+  ".bmad-loop/profiles/executable-review.toml": [
+   "file",
+   420,
+   "ca7edd25c12416fec57cf933e5b0d0e3d3d2c9671dfd2450547ed54b662e5623"
+  ],
+  ".claude": [
+   "dir"
+  ],
+  ".claude/settings.json": [
+   "file",
+   420,
+   "36f6b8df239be1d946e861078dfd3ac0eb60edce100ca7b4376b1f43c7ba87b6"
+  ],
+  ".claude/skills": [
+   "dir"
+  ],
+  ".claude/skills/agentic-flow": [
+   "link",
+   "<ROOT>/skills/agentic-flow"
+  ],
+  ".claude/skills/bmad-a": [
+   "link",
+   "<ROOT>/skills/bmad-a"
+  ],
+  ".claude/skills/bmad-b": [
+   "link",
+   "<ROOT>/skills/bmad-b"
+  ],
+  ".claude/skills/executable-workflow": [
+   "link",
+   "<ROOT>/skills/executable-workflow"
+  ],
+  ".codex": [
+   "dir"
+  ],
+  ".codex/hooks.json": [
+   "file",
+   420,
+   "36f6b8df239be1d946e861078dfd3ac0eb60edce100ca7b4376b1f43c7ba87b6"
+  ],
+  "AGENTS.md": [
+   "file",
+   420,
+   "4061a5c61d204b4585d6b480f4b5a0bf3391d3b9b73aa794c9f3930fa68fdde0"
+  ],
+  "CLAUDE.md": [
+   "file",
+   420,
+   "4061a5c61d204b4585d6b480f4b5a0bf3391d3b9b73aa794c9f3930fa68fdde0"
+  ],
+  "_bmad": [
+   "dir"
+  ],
+  "_bmad/config.toml": [
+   "file",
+   420,
+   "3ae3a966a3745fea9bc615458b65646a0a540119d60c2c93f3a848e505a2a058"
+  ],
+  "_bmad/custom": [
+   "dir"
+  ],
+  "_bmad/custom/bmad-build-auto.toml": [
+   "file",
+   420,
+   "41579fccee869d1b0a7fb95829afb82716c1e61efa9bdb62a397686ab7a9becb"
+  ],
+  "_bmad/custom/bmad-code-review.toml": [
+   "file",
+   420,
+   "4bcc9083fb8cd68e26302ede2d6a8d1a6d733dbac3d11c285c441385172c6ced"
+  ],
+  "skills-lock.json": [
+   "file",
+   420,
+   "c3d530904a9f0481525f0329fc07135193aea6d92096fddec8f71929580b6362"
+  ]
+ },
+ "owning": {
+  ".agentic-flow.json": [
+   "file",
+   420,
+   "491024fa0c1813e6af43ba5d10033294c3efbe369f45bc6f00b34647a1fae799"
+  ],
+  ".agents": [
+   "dir"
+  ],
+  ".agents/skills": [
+   "dir"
+  ],
+  ".agents/skills/bmad-a": [
+   "link",
+   "../../.claude/skills/bmad-a"
+  ],
+  ".agents/skills/deploy": [
+   "link",
+   "../../.claude/skills/deploy"
+  ],
+  ".bmad-loop": [
+   "dir"
+  ],
+  ".bmad-loop/bmad_loop_hook.py": [
+   "file",
+   420,
+   "6d36d3fecf8feb5e365a1540fb6d79e2011f2c86c021fbc3d3d9afa4d0cce878"
+  ],
+  ".bmad-loop/policy.toml": [
+   "file",
+   420,
+   "cb8bd37cb1caebc893f935b108bc9b339d4e431c13df259d05aec0855899aca9"
+  ],
+  ".bmad-loop/profiles": [
+   "dir"
+  ],
+  ".bmad-loop/profiles/executable-review.toml": [
+   "file",
+   420,
+   "ca7edd25c12416fec57cf933e5b0d0e3d3d2c9671dfd2450547ed54b662e5623"
+  ],
+  ".claude": [
+   "dir"
+  ],
+  ".claude/settings.json": [
+   "file",
+   420,
+   "36f6b8df239be1d946e861078dfd3ac0eb60edce100ca7b4376b1f43c7ba87b6"
+  ],
+  ".claude/skills": [
+   "dir"
+  ],
+  ".claude/skills/bmad-a": [
+   "dir"
+  ],
+  ".claude/skills/bmad-a/SKILL.md": [
+   "file",
+   420,
+   "94ef14fc661c8237dde020ac262dfc3a63f2f6831b5d95ad8baa62411aa7d33e"
+  ],
+  ".claude/skills/bmad-a/resources": [
+   "dir"
+  ],
+  ".claude/skills/bmad-a/resources/r1.md": [
+   "file",
+   420,
+   "2c8b08da5ce60398e1f19af0e5dccc744df274b826abe585eaba68c525434806"
+  ],
+  ".claude/skills/bmad-a/scripts": [
+   "dir"
+  ],
+  ".claude/skills/bmad-a/scripts/run.sh": [
+   "file",
+   493,
+   "a8076d3d28d21e02012b20eaf7dbf75409a6277134439025f282e368e3305abf"
+  ],
+  ".claude/skills/deploy": [
+   "dir"
+  ],
+  ".claude/skills/deploy/SKILL.md": [
+   "file",
+   420,
+   "9c28907304baca7560e922e94a6b03eb98f71601b9712461182f0d6e8117e0d7"
+  ],
+  ".claude/skills/deploy/resources": [
+   "dir"
+  ],
+  ".claude/skills/deploy/resources/r1.md": [
+   "file",
+   420,
+   "2c8b08da5ce60398e1f19af0e5dccc744df274b826abe585eaba68c525434806"
+  ],
+  ".claude/skills/deploy/scripts": [
+   "dir"
+  ],
+  ".claude/skills/deploy/scripts/run.sh": [
+   "file",
+   493,
+   "a8076d3d28d21e02012b20eaf7dbf75409a6277134439025f282e368e3305abf"
+  ],
+  ".codex": [
+   "dir"
+  ],
+  ".codex/hooks.json": [
+   "file",
+   420,
+   "36f6b8df239be1d946e861078dfd3ac0eb60edce100ca7b4376b1f43c7ba87b6"
+  ],
+  "AGENTS.md": [
+   "file",
+   420,
+   "4061a5c61d204b4585d6b480f4b5a0bf3391d3b9b73aa794c9f3930fa68fdde0"
+  ],
+  "CLAUDE.md": [
+   "file",
+   420,
+   "4061a5c61d204b4585d6b480f4b5a0bf3391d3b9b73aa794c9f3930fa68fdde0"
+  ],
+  "_bmad": [
+   "dir"
+  ],
+  "_bmad/config.toml": [
+   "file",
+   420,
+   "458e57375ce647cc800e94edbad4558205fbe9e3a72c34f3f4da15a9ded2eb0c"
+  ],
+  "_bmad/custom": [
+   "dir"
+  ],
+  "_bmad/custom/bmad-build-auto.toml": [
+   "file",
+   420,
+   "41579fccee869d1b0a7fb95829afb82716c1e61efa9bdb62a397686ab7a9becb"
+  ],
+  "_bmad/custom/bmad-code-review.toml": [
+   "file",
+   420,
+   "4bcc9083fb8cd68e26302ede2d6a8d1a6d733dbac3d11c285c441385172c6ced"
+  ]
+ }
+}

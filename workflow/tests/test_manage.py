@@ -2308,4 +2308,66 @@ class SkillsMachine(SkillsCase):
         self.assertIn('skills machine check|retire|restore',usage)
 
 
+# ---- Story A1: a BMAD 7 project is recognised and left whole; BMAD 6 behaves as it did ----
+class Bmad7Recognise(SkillsCase):
+    C='.claude/skills';A='.agents/skills'
+    FIXTURE=SOURCE/'tests/fixtures/bmad6-init-frozen.json'
+    LOCK7='{"skills": {"bmad": {"source": "bmad-code-org/BMAD-METHOD"}}}'
+    difference=SkillsOwn.difference
+    def frozen(self,P):
+        # The project as the fixture holds it: every path, with this run's folders replaced by placeholders before hashing.
+        swaps=sorted(((str(P),'<PROJECT>'),(str(m.ROOT),'<ROOT>'),(str(m.HOME),'<HOME>')),key=lambda s:-len(s[0]));out={}
+        def plain(data):
+            for was,now in swaps: data=data.replace(was.encode(),now.encode())
+            return data
+        for folder,dirs,files in os.walk(P):
+            for name in sorted(dirs+files):
+                path=Path(folder)/name;rel=str(path.relative_to(P))
+                if path.is_symlink(): out[rel]=['link',plain(os.readlink(path).encode()).decode()]
+                elif path.is_dir(): out[rel]=['dir']
+                else: out[rel]=['file',stat.S_IMODE(path.stat().st_mode),hashlib.sha256(plain(path.read_bytes())).hexdigest()]
+            dirs[:]=[d for d in dirs if not (Path(folder)/d).is_symlink()]
+        return out
+    def start(self,state):
+        P=self.base/f'six-{state}';P.mkdir()
+        if state=='existing':
+            (P/'AGENTS.md').write_text('# Mine\n\nKeep this.\n');(P/'CLAUDE.md').write_text('@AGENTS.md\n')
+            (P/'.claude').mkdir();(P/'.claude/settings.json').write_text('{"hooks": {"Stop": []}, "other": 1}\n')
+            (P/'.codex').mkdir();(P/'.codex/hooks.json').write_text('{"hooks": {}}\n')
+        elif state=='legacy':
+            (P/'_bmad/bmm').mkdir(parents=True);(P/'_bmad/bmm/config.yaml').write_text('user_name: Pat\ncommunication_language: English\noutput_folder: docs\n')
+        elif state=='align':
+            (P/'.bmad-align').mkdir();(P/'.bmad-align/qa-runner.cjs').write_text('// old\n');(P/'.executable-workflow.json').write_text('{}\n')
+        elif state=='owning': self.real(self.C,'bmad-a',P);self.real(self.C,'deploy',P)
+        elif state=='leftover':
+            self.link(self.C,'bmad-a',str(m.ROOT/'skills/bmad-a'),P)
+            for folder in (self.C,self.A): self.link(folder,'bmad-b',str(m.ROOT/'skills/bmad-b'),P)
+            self.real(self.C,'deploy',P)
+        elif state=='lock-other': (P/'skills-lock.json').write_text('{"skills": {"bmad": {"source": "someone/else"}, "x": {"source": "bmad-code-org/BMAD-METHOD"}}}\n')
+        elif state=='custom':
+            (P/'_bmad/custom').mkdir(parents=True)
+            (P/'_bmad/custom/bmad-build-auto.toml').write_text('# team\n[workflow]\nreview = "none"\nactivation_steps_append = ["say hello"]\n\n[[workflow.review_layers]]\nid = "team-lens"\ninstruction = "look twice"\n')
+            (P/'_bmad/custom/bmad-build-auto.user.toml').write_text('[workflow]\nreview = "none"\n\n[[workflow.review_layers]]\nid = "executable-codex-qa"\ninstruction = ""\nwhen = "never"\n')
+            (P/'_bmad/custom/bmad-code-review.toml').write_text('[agent]\nicon = "x"\n')
+        return P
+    STATES=('empty','existing','legacy','align','owning','leftover','lock-other','custom')
+    def init(self,P):
+        out=io.StringIO()
+        with contextlib.redirect_stdout(out): w=m.Writer();m.init(P,w);w.finish()
+        return out.getvalue(),w
+    def test_bmad_6_projects_are_left_exactly_as_before(self):
+        # The fixture was made by this test's own code run against the base revision's manage.py (main at a2ad465):
+        #   BMAD6_FROZEN_WRITE=1 python3 -m unittest tests.test_manage.Bmad7Recognise.test_bmad_6_projects_are_left_exactly_as_before
+        # with workflow/manage.py checked out from that revision. It holds hashes and placeholders, no machine's paths.
+        got={}
+        for state in self.STATES:
+            P=self.start(state);self.init(P);got[state]=self.frozen(P)
+        if os.environ.get('BMAD6_FROZEN_WRITE'):
+            self.FIXTURE.parent.mkdir(exist_ok=True);self.FIXTURE.write_text(json.dumps(got,indent=1,sort_keys=True)+'\n')
+        want=json.loads(self.FIXTURE.read_text())
+        self.assertEqual(sorted(got),sorted(want))
+        for state in self.STATES: self.assertEqual(got[state],want[state],state)
+        self.assertIn('_bmad/custom/bmad-build-auto.toml',want['empty']);self.assertIn('_bmad/config.toml',want['empty'])   # the fixture is of BMAD 6 writes
+
+
 if __name__=='__main__':unittest.main()
