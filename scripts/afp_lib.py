@@ -39,6 +39,9 @@ DEFAULTS = {
     "code_host": {"host": "github.com"},
     # The workflow is workflow/ in this clone. "path" is only for a machine that keeps it elsewhere.
     "dev_tooling": {"path": None},
+    # BMAD 7: with a version here (an exact 7.x.y), `afp project setup` runs BMAD's own installer, pinned to it,
+    # in a repository that has no BMAD yet. None keeps the BMAD 6 baseline the workflow ships.
+    "bmad": {"version": None, "modules": ["method"]},
     "projects": {},                  # "<Project>": {"space_id": "...", "bot": "..."}
     "limits": {"reserve_percent": 15, "active_projects": 7,
                "worker_limits": "dynamic",   # dynamic: the pacer sets workers per day and per run; static: the two below
@@ -165,8 +168,8 @@ def diff(cfg, base=None, top=True):
                 out[k] = d if k != "projects" else v
         elif base.get(k, object()) != v:
             out[k] = v
-    out.pop("version", None)
-    if top:
+    if top:   # the settings file's own version; a nested key named version (bmad.version) is a setting like any other
+        out.pop("version", None)
         out["version"] = cfg.get("version", DEFAULTS["version"])
     return out
 

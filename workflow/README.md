@@ -132,6 +132,10 @@ In both cases:
 
 It does not commit. It ends with the `git add` to run; commit, then `skills check` should exit 0.
 
+`agentic-flow bmad-generation <project>` prints `7` for a BMAD 7 project (its `skills-lock.json` names
+BMAD's own repository for the `bmad` skill) and `6` otherwise, and exits 3 with the reason when the
+lock is damaged. It changes nothing; `afp project setup` asks it before and after BMAD's installer.
+
 `agentic-flow skills machine check|retire|restore` (also through `afp workflow`) deals with the BMAD
 skills that machine set-up links into `~/.claude/skills` and `~/.agents/skills`. Claude Code prefers
 those over a project's own skill of the same name, so they are removed once every project carries its

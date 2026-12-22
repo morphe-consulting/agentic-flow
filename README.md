@@ -128,6 +128,22 @@ folder dangles until it is removed (`skills check` names them; `skills own` remo
 version, proposes a fast-test command for `.agentic/fast-test`, and records the project on this
 machine. It commits nothing: review what it left and open a pull request.
 
+**BMAD 7, when this machine asks for it.** `afp config set bmad.version 7.2.1` (an exact 7.x.y
+release; `afp config set bmad.version null` clears it) makes set-up run BMAD's own installer, pinned to
+that version, in a repository that has no BMAD yet:
+`npx -y bmad-method@<version> install -m <bmad.modules> -t claude-code,codex -y`. `bmad.modules` is a
+list, by default `["method"]`. It needs Node 22 or later. Set-up asks first; declining sets the
+repository up on BMAD 6, which this command does not later move to BMAD 7. A repository that already
+has BMAD 7 is not installed again, and one that has BMAD 6 stays on BMAD 6. The finish takes two
+steps: after the install, say `bmad setup` in an agent session in the repository (BMAD's own setup,
+which asks you questions), then run `afp project setup` there again, which configures and checks the
+mandatory review. Until then the review is not in place.
+
+**A set-up that fails stops.** If the setting cannot be used, Node is too old, BMAD's installer fails
+or leaves no BMAD 7 install, the workflow does not know BMAD 7, or the workflow's `init` fails, the
+command exits non-zero and the project is not recorded on this machine. A failed installer may leave
+part of an install: look at `git status` and discard it before running set-up again.
+
 **2. The bot.** Create the project's bot in the agent runner, then say in its chat:
 
 > Read `SETUP.md` in the process repository at `<the clone's folder>` and carry it out for this project.
