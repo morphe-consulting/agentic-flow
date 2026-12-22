@@ -77,7 +77,7 @@ class Classify(unittest.TestCase):
         procs = base() + [P(810, 1, "turbo run test", f"{ROOT}/project/a"), P(811, 810, "node y.js", f"{ROOT}/project/b")]   # an orphan in one worktree, its child in another
         self.assertEqual(left(procs), [810, 811])
         self.assertEqual(left(procs + [P(400, 1, "claude", f"{ROOT}/project/a")]), [])                                         # busy at the top: the whole chain stays
-        self.assertEqual(left(procs + [P(400, 1, "claude", f"{ROOT}/project/b")]), [810])                                      # busy where the child works: only the child stays
+        self.assertEqual(left(procs + [P(400, 1, "claude", f"{ROOT}/project/b")]), [])                                         # busy where the child works: its parent stays too
 
     def test_the_keep_list(self):
         procs = base() + [P(300, 1, "node storybook-server.js", f"{ROOT}/project/gone"), P(301, 300, "esbuild", f"{ROOT}/project/gone"), P(302, 1, "node other.js", f"{ROOT}/project/gone2")]

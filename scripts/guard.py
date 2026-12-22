@@ -258,6 +258,8 @@ def classify(procs, cfg, uid, me):
         top = worktree_of(by[pids[-1]]["cwd"], cfg["roots"])   # the orphan itself must have been working in a worktree:
         if not top or top in busy:                              # a service started elsewhere may run jobs in one
             continue
+        if any(worktree_of(by[x]["cwd"], cfg["roots"]) in busy for x in below(p["pid"])):
+            continue                                  # something it runs is working where a session is
         leftovers.append(dict(p, worktree=w))
     sessions = []
     for a in agents:
