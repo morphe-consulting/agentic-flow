@@ -20,6 +20,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import shlex
 import subprocess
 import sys
@@ -695,14 +696,24 @@ def read_marker(base):
     if not os.path.lexists(path): return None, None
     if path.is_symlink() or not path.is_file(): return None, 'is not a regular file'
     try: data = json.loads(path.read_bytes().decode('utf-8'))
-    except (OSError, ValueError): return None, 'cannot be read as a list of skill names'
+    except (OSError, ValueError, RecursionError): return None, 'cannot be read as a list of skill names'
     if not isinstance(data, list) or not data or len(set(map(repr, data))) != len(data) or not all(usable_name(n) for n in data):
         return None, 'does not hold a list of one or more distinct BMAD skill names'
     return sorted(data), None
 
 def notice_text():
     # The BMAD section of the notices file beside the workflow folder, heading included; None when it cannot be had.
-    try: lines = (ROOT.parent/'THIRD_PARTY_NOTICES.md').read_bytes().decode('utf-8').splitlines(keepends=True)
+    try:
+        handle = os.open(ROOT.parent/'THIRD_PARTY_NOTICES.md', os.O_RDONLY|getattr(os, 'O_NOFOLLOW', 0)|getattr(os, 'O_NONBLOCK', 0))
+        try:
+            if not stat.S_ISREG(os.fstat(handle).st_mode): return None   # a pipe or device is not waited on
+            data = b''
+            while True:
+                more = os.read(handle, 1 << 20)
+                if not more: break
+                data += more
+        finally: os.close(handle)
+        lines = data.decode('utf-8').splitlines(keepends=True)
     except (OSError, ValueError): return None
     start = next((i for i, line in enumerate(lines) if line.startswith('## BMAD Method and its modules')), None)
     if start is None: return None
@@ -737,9 +748,9 @@ def source_files(name):
     return sorted(files), sorted(folders)
 
 def copy_source(name, files, folders, dest):
-    # The workflow's skill, written anew at dest, which must not exist. Modes are set, not left to the umask.
+    # The workflow's skill, written into dest, a folder the caller has just made. Modes are set, not left to the umask.
     source = ROOT/'skills'/name; nofollow = getattr(os, 'O_NOFOLLOW', 0)
-    os.mkdir(dest); os.chmod(dest, 0o755)
+    os.chmod(dest, 0o755)
     for rel in folders: os.mkdir(dest/rel); os.chmod(dest/rel, 0o755)
     for rel, executable in files:
         read = os.open(source/rel, os.O_RDONLY|nofollow)
@@ -781,10 +792,16 @@ def plan_copy(base, classified, marker, set_aside):
         except OSError as error: obstacles.append(f"the workflow's skills folder cannot be read ({source}: {error.strerror or error})")
         else:
             if not names: obstacles.append(f"the workflow has no BMAD skills to copy ({source})")
+    # What is on disk, by its exact name: on a filesystem that ignores case another folder would answer to a listed name.
+    present = set(os.listdir(base/COPY_TO)) if (base/COPY_TO).is_dir() else set()
+    wanted = {f'{TMP_PREFIX}{name}'.casefold(): f'{TMP_PREFIX}{name}' for name in names}
+    for entry in sorted(present):
+        if entry.casefold() in wanted and entry != wanted[entry.casefold()]:
+            obstacles.append(f'{COPY_TO}/{entry} differs only in case from {COPY_TO}/{wanted[entry.casefold()]}, which this copy needs')
     for name in names:
         # Each check is made for every listed name, whatever the others found: the refusal names all of it.
         temporary = f'{COPY_TO}/{TMP_PREFIX}{name}'
-        if os.path.lexists(base/temporary):
+        if f'{TMP_PREFIX}{name}' in present:
             if marker:   # the interrupted run's own, if it is what that run would have left
                 if (base/temporary).is_symlink() or not (base/temporary).is_dir(): obstacles.append(f'{temporary} is not a folder')
                 else: part['purge'].append(temporary)
@@ -811,12 +828,10 @@ def plan_copy(base, classified, marker, set_aside):
     if os.path.lexists(base/NOTICE_TWIN): obstacles.append(f'{NOTICE_TWIN} is in the way of the licence notice')
     for rel in (OWN_NEW, NOTICE_NEW):
         if os.path.lexists(base/rel) and ((base/rel).is_symlink() or not (base/rel).is_file()): obstacles.append(f'{rel} is not a regular file')
-    if obstacles:
-        if marker: obstacles.append(f'the interrupted copy can be abandoned by deleting {OWN_MARKER}')
-        return None, obstacles
+    if obstacles: return None, obstacles
     listed = {f'{TMP_PREFIX}{name}' for name in names}
     if (base/COPY_TO).is_dir():
-        part['stray'] = sorted(f'{COPY_TO}/{n}' for n in os.listdir(base/COPY_TO) if n.startswith(TMP_PREFIX) and n not in listed)
+        part['stray'] = sorted(f'{COPY_TO}/{n}' for n in present if n.startswith(TMP_PREFIX) and n not in listed)
     return part, []
 
 # ---- skills own (story 0d2a): pair a project's own skills, remove the workflow's links. No copying. ----
@@ -836,14 +851,14 @@ def plan_own(project, drop=False, set_aside=False):
     if refused: return {'refused': [refused]}
     base = Path(os.path.realpath(Path(project).expanduser()))
     classified = classify_skills(project)
-    unread = [error for data in classified.values() for error in data['errors']]
-    if unread: return {'refused': [f'{unread[0]}: the skill folders could not be read']}
-    if _symlinks_off(base): return {'refused': ['git has core.symlinks set to false here, so links could not be committed']}
+    # Everything that stands in the way is gathered before the refusal, so one run names all of it.
+    early = [f'{error}: the skill folders could not be read' for data in classified.values() for error in data['errors']]
+    if _symlinks_off(base): early.append('git has core.symlinks set to false here, so links could not be committed')
     record = ROOT/'backups'   # where the changes are recorded: checked before any link is touched
     if record.is_symlink() or (os.path.lexists(record) and not record.is_dir()):
-        return {'refused': [f'{record} is a symlink or not a folder, so the changes could not be recorded there']}
+        early.append(f'{record} is a symlink or not a folder, so the changes could not be recorded there')
     marker, wrong = read_marker(base)
-    if wrong: return {'refused': [f'{OWN_MARKER} {wrong}: an interrupted copy cannot be told from it']}
+    if wrong: return {'refused': early + [f'{OWN_MARKER} {wrong}: an interrupted copy cannot be told from it']}
     owns = project_owns_bmad(base, classified)
     # resume: a copy was begun and its list is the marker. copy: nothing of BMAD is the project's own. own: 0d2a.
     mode = 'resume' if marker else 'own' if owns else 'copy'
@@ -851,8 +866,10 @@ def plan_own(project, drop=False, set_aside=False):
             'list': [], 'copy': [], 'sources': {}, 'aside': [], 'purge': [], 'unlink': [], 'notice': False, 'text': None, 'stray': []}
     if mode != 'own':
         part, obstacles = plan_copy(base, classified, marker, set_aside)
-        if obstacles: return {'refused': obstacles}
+        if early or obstacles:
+            return {'refused': early + obstacles + ([f'the interrupted copy can be abandoned by deleting {OWN_MARKER}'] if marker else [])}
         plan.update(part); drop = True   # no hold: every remaining link into the workflow goes, as in one whole run (D13)
+    if early: return {'refused': early}
     listed = set(plan['list'])
     names = sorted({name for folder in SKILL_FOLDERS for found in classified[folder]['entries'].values() for name in found} | listed)
     for name in names:
@@ -876,7 +893,7 @@ def plan_own(project, drop=False, set_aside=False):
             else: plan['create'].append({'path': path, 'link': text, 'after': name if name in plan['copy'] else None})
     for folder in SKILL_FOLDERS:   # a pipe, socket or device directly in a skill folder: the check cannot read it either
         for item in (sorted(os.scandir(base/folder), key=lambda e: e.name) if (base/folder).is_dir() else []):
-            if mode != 'own' and item.name.startswith(TMP_PREFIX): continue   # set aside, deleted, or named as left alone
+            if f'{folder}/{item.name}' in plan['aside']: continue   # moved out of the way before anything else
             if not (item.is_symlink() or item.is_dir(follow_symlinks=False) or item.is_file(follow_symlinks=False)):
                 plan['blocked'].append({'path': f'{folder}/{item.name}', 'why': 'not a file, folder or link'})
     if plan['held']:   # nothing at all is changed until the owner says the workflow's BMAD links may go
@@ -950,6 +967,7 @@ def skills_own(project, dry_run=False, drop=False, set_aside=False):
         for name in plan['copy']:
             rel = f'{COPY_TO}/{name}'; temporary = base/COPY_TO/f'{TMP_PREFIX}{name}'; files, folders = plan['sources'][name]
             step = ('copy', rel)
+            os.mkdir(temporary)   # fails if anything is there: then it is not this run's, and is not cleaned up
             try: copy_source(name, files, folders, temporary)
             except OSError:
                 shutil.rmtree(temporary, ignore_errors=True); raise

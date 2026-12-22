@@ -1195,7 +1195,7 @@ class SkillsOwn(SkillsCase):
             if value is None: del out[rel]
             else: out[rel]=value
         return out
-    def own(self,*flags,project=None,expect=None,given=None,writes=None,changes=None,record=True):
+    def own(self,*flags,project=None,expect=None,given=None,writes=None,changes=None,record=True,folders=0o755):
         # Runs the command with the whole project, the sentinel outside it and the record folder compared before and
         # after. A run that must not write must leave the project exactly as it was, folders included. A run that
         # writes must be given `changes`, the whole difference the test expects (path -> link text before, after):
@@ -1208,7 +1208,7 @@ class SkillsOwn(SkillsCase):
         self.changed={}
         for rel,(was,now) in self.difference(before,after).items():
             parts=Path(rel).parts
-            if was is None and now==('dir',0o755) and rel in ('.agents','.agents/skills','.claude','.claude/skills'): continue
+            if was is None and now==('dir',folders) and rel in ('.agents','.agents/skills','.claude','.claude/skills'): continue
             self.assertTrue(len(parts)==3 and '/'.join(parts[:2]) in m.SKILL_FOLDERS,(rel,was,now,self.output))
             for state in (was,now): self.assertTrue(state is None or state[0]=='link',(rel,was,now,self.output))
             self.changed[rel]=(was and was[1],now and now[1])
@@ -1253,12 +1253,13 @@ class SkillsOwn(SkillsCase):
         self.assertIn('create (3)',self.output)
     def test_a_folder_made_for_a_project_with_its_own_skills_follows_the_umask(self):
         P=self.exos(agents=False);old=os.umask(0o077)
-        try:
-            out=io.StringIO()
-            with contextlib.redirect_stdout(out): self.assertEqual(m.skills_own(P),0,out.getvalue())
+        try: self.own(expect=0,changes=self.std(agents=False),folders=0o700)      # as before the copy existed; all else as ever
         finally: os.umask(old)
-        for rel in ('.agents','.agents/skills'): self.assertEqual(stat.S_IMODE(os.stat(P/rel).st_mode),0o700,rel)   # as before the copy existed
         self.assertEqual(self.links(),{self.C:{},self.A:self.PAIRED})
+    def test_everything_in_the_way_is_named_at_once(self):
+        P=self.exos();self.git('init','-q');self.git('config','core.symlinks','false');(m.ROOT/'backups').write_text('x')
+        self.own(expect=3,writes=False)
+        for say in ('nothing was changed. 2 things to see to','core.symlinks','could not be recorded'): self.assertIn(say,self.output)
     def test_real_skills_in_agents_get_their_pair_in_claude(self):
         P=self.project;self.real(self.A,'bmad-a');self.real(self.A,'tool');self.link(self.C,'bmad-a',str(m.ROOT/'skills/bmad-a'))
         self.own(expect=0,changes={f'{self.C}/bmad-a':(str(m.ROOT/'skills/bmad-a'),'../../.agents/skills/bmad-a'),f'{self.C}/tool':(None,'../../.agents/skills/tool')})
@@ -1416,8 +1417,8 @@ class SkillsOwn(SkillsCase):
         def refused(*flags,project=P,say=''):
             self.own(*flags,project=project,expect=3,writes=False);self.assertIn('skills own refused',self.output);self.assertIn(say,self.output)
             self.assertEqual(len(self.output.strip().splitlines()),1)
-        for bad in ('[]','{','["bmad-a","bmad-a"]','["deploy"]','["bmad-a/x"]','["bmad-a",3]','"bmad-a"'):   # a marker that is no list of names
-            (P/m.OWN_MARKER).write_text(bad);refused(say=f'{m.OWN_MARKER} ');refused('--dry-run');os.remove(P/m.OWN_MARKER)
+        for bad in ('[]','{','["bmad-a","bmad-a"]','["deploy"]','["bmad-a/x"]','["bmad-a",3]','"bmad-a"','['*200000+']'*200000,'\xff'):   # a marker that is no list of names
+            (P/m.OWN_MARKER).write_bytes(bad.encode('latin-1'));refused(say=f'{m.OWN_MARKER} ');refused('--dry-run');os.remove(P/m.OWN_MARKER)
         os.symlink(self.base/'gitconfig',P/m.OWN_MARKER);refused(say='is not a regular file');os.remove(P/m.OWN_MARKER)
         (P/m.OWN_MARKER).mkdir();refused(say='is not a regular file');os.rmdir(P/m.OWN_MARKER)
         self.git('init','-q');self.git('config','core.symlinks','false');refused(say='core.symlinks')
@@ -1834,13 +1835,88 @@ class SkillsOwnCopy(SkillsCase):
         for folder in m.SKILL_FOLDERS: self.link(folder,'bmad-old',str(m.ROOT/'skills/bmad-old'),R)
         changes=dict(self.whole(R),**{f'{self.C}/bmad-old':gone,f'{self.A}/bmad-old':gone});changes[m.OWN_MARKER]=(self.text('["bmad-a","bmad-b"]'),None)
         self.go(project=R,expect=0,changes=changes);self.assertNotIn('held',self.output)
-    def test_a_special_file_named_like_a_temporary_is_not_a_blocked_name(self):
-        P=self.linked();os.mkfifo(P/self.A/'.own-tmp-other');os.mkfifo(P/self.A/'.own-tmp-bmad-a')
-        self.go('--dry-run','--set-aside-temporaries',expect=0,changes={});self.assertNotIn('blocked',self.output)
+    def test_a_special_file_named_like_a_temporary(self):
+        P=self.linked();os.mkfifo(P/self.A/'.own-tmp-bmad-a')                       # a listed name's: set aside, so not in the way
         changes=self.whole();changes[f'{self.A}/.own-tmp-bmad-a']=(('special',),None)
+        self.go('--dry-run','--set-aside-temporaries',expect=0,changes={});self.assertNotIn('blocked',self.output)
         self.go('--set-aside-temporaries',expect=0,changes=changes,aside=[f'{self.A}/.own-tmp-bmad-a'])
-        self.assertIn(f'left as it is: {self.A}/.own-tmp-other',self.output);self.assertNotIn('Left for you',self.output)
-        os.mkfifo(P/self.A/'pipe');self.go(expect=1,changes={});self.assertIn('Left for you: blocked',self.output)   # any other special file still is
+        self.go(expect=0,changes={})
+        R=self.base/'other';R.mkdir();self.linked(R);os.mkfifo(R/self.A/'.own-tmp-other')   # not a listed name's: a special file like any other
+        self.go('--dry-run',project=R,expect=1,changes={});self.assertIn('would exit 1: blocked',self.output)
+        self.go(project=R,expect=1,changes=self.whole(R));self.assertIn('Left for you: blocked',self.output)
+        self.go(project=R,expect=1,changes={});self.assertIn('Left for you: blocked',self.output)    # and the same on an unchanged second run
+    def test_a_name_that_differs_only_in_case_from_a_temporary_is_refused(self):
+        P=self.linked();(P/self.A/'.own-tmp-BMAD-a').mkdir();(P/self.A/'.own-tmp-BMAD-a/mine').write_text('m')
+        say=f'{self.A}/.own-tmp-BMAD-a differs only in case from {self.A}/.own-tmp-bmad-a, which this copy needs'
+        for flags in ((),('--set-aside-temporaries',),('--dry-run',)):
+            self.go(*flags,expect=3,changes={});self.assertIn(say,self.output)
+        (P/m.OWN_MARKER).write_text('["bmad-a","bmad-b"]')                                   # in a resume it is never taken for the run's own leftover
+        self.go(expect=3,changes={});self.assertIn(say,self.output);self.assertIn('abandoned by deleting',self.output)
+        self.assertEqual((P/self.A/'.own-tmp-BMAD-a/mine').read_text(),'m')
+    def test_a_folder_that_appears_where_the_copy_goes_is_not_cleaned_up(self):
+        P=self.linked();real=os.mkdir
+        def mkdir(path,*a,**kw):
+            if str(path).endswith('.own-tmp-bmad-b'):                                         # someone else gets there first
+                real(path);(Path(path)/'theirs').write_text('t');raise FileExistsError(17,'File exists',str(path))
+            return real(path,*a,**kw)
+        first=dict(self.marker(),**self.copied('bmad-a'))
+        first[f'{self.A}/.own-tmp-bmad-b']=(None,('dir',0o755));first[f'{self.A}/.own-tmp-bmad-b/theirs']=(None,self.text('t'))
+        with mock.patch.object(m.os,'mkdir',mkdir): self.go(expect=1,changes=first)
+        self.assertIn(f'A step failed (copy {self.A}/bmad-b: File exists)',self.output)
+    def test_everything_in_the_way_is_named_at_once(self):
+        P=self.linked();self.git('init','-q');self.git('config','core.symlinks','false');(P/m.NOTICE).mkdir()
+        (P/self.A/'.own-tmp-bmad-a').mkdir();(m.ROOT/'backups').write_text('x')
+        for marker in (False,True):
+            if marker: (P/m.OWN_MARKER).write_text('["bmad-a","bmad-b"]');os.rmdir(P/self.A/'.own-tmp-bmad-a');(P/self.A/'.own-tmp-bmad-a').write_text('f')
+            for flags in ((),('--dry-run',)):
+                self.go(*flags,expect=3,changes={})
+                for say in (f'nothing was changed. {5 if marker else 4} things to see to','core.symlinks','could not be recorded',f'{m.NOTICE} is not a regular file',
+                            f"{self.A}/.own-tmp-bmad-a {'is not a folder' if marker else 'exists and no interrupted copy'}"): self.assertIn(say,self.output)
+                self.assertEqual('abandoned by deleting' in self.output,marker)
+    def test_the_notices_file_is_read_only_as_a_regular_file(self):
+        P=self.linked();notices=self.base/'THIRD_PARTY_NOTICES.md';kept=self.base/'kept.md';os.rename(notices,kept)
+        os.symlink(kept,notices);self.go(expect=3,changes={});self.assertIn('the licence notice cannot be read',self.output);os.remove(notices)
+        os.mkfifo(notices);self.go(expect=3,changes={});self.assertIn('the licence notice cannot be read',self.output);os.remove(notices)   # and is not waited on
+        kept.write_bytes(b'## BMAD Method and its modules\n\xff\n');os.rename(kept,notices);self.go(expect=3,changes={})
+    def test_a_resume_with_only_the_notice_left_still_opens_the_record_first(self):
+        P=self.linked();Q=self.clean()
+        for name in ('bmad-a','bmad-b'): os.remove(P/self.A/name);self.real(self.A,name);os.remove(P/self.C/name);self.pair(name)
+        for folder in m.SKILL_FOLDERS:
+            for name in ('agentic-flow','executable-workflow'): os.remove(P/folder/name)
+        os.remove(P/self.A/'deploy');self.link(self.A,'deploy','../../.claude/skills/deploy');(P/m.OWN_MARKER).write_text('["bmad-a","bmad-b"]')
+        real=os.mkdir;had=sorted(os.listdir(m.ROOT/'backups'))
+        def denied(path,*a,**kw):
+            if str(path).startswith(str(m.ROOT/'backups')+os.sep): raise PermissionError(13,'Permission denied',str(path))
+            return real(path,*a,**kw)
+        with mock.patch.object(m.os,'mkdir',denied): self.go(expect=3,changes={})            # no record, so no run: the marker and no notice
+        self.assertIn('could not be recorded',self.output);self.assertTrue((P/m.OWN_MARKER).is_file());self.assertFalse(os.path.lexists(P/m.NOTICE))
+        self.assertEqual(sorted(os.listdir(m.ROOT/'backups')),had)
+        self.go(expect=0,changes={m.NOTICE:(None,self.text(self.NOTICE)),m.OWN_MARKER:(self.text('["bmad-a","bmad-b"]'),None)})
+        self.assertEqual(self.recorded(self.manifests()[-1],P),[('notice',m.NOTICE)])
+    def test_both_launchers_make_a_real_copy_from_a_workflow_of_their_own(self):
+        # A whole second installation in a temporary folder: its launchers, its workflow, its skills, its record folder.
+        iso=self.base/'iso';(iso/'workflow').mkdir(parents=True)
+        shutil.copytree(SOURCE.parent/'setup',iso/'setup',ignore=shutil.ignore_patterns('tests','__pycache__'))
+        shutil.copytree(SOURCE.parent/'scripts',iso/'scripts',ignore=shutil.ignore_patterns('tests','__pycache__','node_modules'))
+        for name in ('manage.py','test_tiers.py'): shutil.copy(SOURCE/name,iso/'workflow'/name)
+        shutil.copytree(m.ROOT/'skills',iso/'workflow/skills');shutil.copy(self.base/'THIRD_PARTY_NOTICES.md',iso/'THIRD_PARTY_NOTICES.md')
+        real_backups=_snapshot(SOURCE/'backups');m.ROOT=iso/'workflow'                          # fixtures and expectations now speak of that one
+        for index,launch in enumerate(((str(iso/'workflow/manage.py'),),(str(iso/'setup/afp.py'),'workflow'),(str(iso/'setup/afp.py'),'workflow','--'))):
+            P=self.base/f'launched{index}';P.mkdir();self.linked(P);(P/self.A/'.own-tmp-bmad-a').mkdir();(P/self.A/'.own-tmp-bmad-a/mine').write_text('m')
+            sentinel=self.base/'elsewhere';sentinel.mkdir(exist_ok=True);(sentinel/'keep').write_text('k');outside=_snapshot(sentinel)
+            def run(*flags):
+                before=_snapshot(P);had=len(self.manifests())
+                done=subprocess.run([sys.executable,*launch,'skills','own',*flags,str(P)],capture_output=True,text=True,timeout=120,env=self.child_env())
+                after=_snapshot(P);self.assertEqual(outside,_snapshot(sentinel));self.assertNotIn('Traceback',done.stdout+done.stderr)
+                return done,self.difference(before,after),after,self.manifests()[had:]
+            done,diff,after,new=run()
+            self.assertEqual((done.returncode,diff,new),(3,{},[]),done.stdout+done.stderr);self.assertIn('--set-aside-temporaries',done.stdout)
+            done,diff,after,new=run('--set-aside-temporaries')
+            changes=self.whole(P);changes[f'{self.A}/.own-tmp-bmad-a']=(('dir',0o755),None);changes[f'{self.A}/.own-tmp-bmad-a/mine']=(self.text('m'),None)
+            self.assertEqual(done.returncode,0,done.stdout+done.stderr);self.assertEqual(diff,changes)
+            self.assertEqual(len(new),1);self.assertEqual(self.recorded(new[0],P),self.claims(diff,after,[f'{self.A}/.own-tmp-bmad-a']))
+            self.assertEqual((Path(new[0][0]['moved'])/'mine').read_text(),'m');self.assertTrue(new[0][0]['moved'].startswith(str(iso/'workflow/backups')))
+        self.assertEqual(_snapshot(SOURCE/'backups'),real_backups)                                 # nothing of this reached the checkout's own record folder
     def test_temporaries_are_set_aside_only_when_asked(self):
         names=('bmad-a','bmad-b','bmad-c');self.skill(m.ROOT/'skills/bmad-c');P=self.linked(names=names);(self.base/'elsewhere').mkdir()
         (P/self.A/'.own-tmp-bmad-a/deep').mkdir(parents=True);(P/self.A/'.own-tmp-bmad-a/deep/mine').write_text('mine');os.symlink(self.base/'elsewhere',P/self.A/'.own-tmp-bmad-a/out')
