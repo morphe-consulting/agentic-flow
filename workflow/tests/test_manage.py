@@ -2667,4 +2667,135 @@ class Bmad7Review(SkillsCase):
         self.assertIn('workflow/tests/fixtures/bmad7',(SOURCE.parent/'THIRD_PARTY_NOTICES.md').read_text());self.assertIn('466d3822ba28eeff215d08a52500b2aa4df06cf3',(self.F/'NOTICE.md').read_text())
 
 
+
+REAL_RUN=subprocess.run
+
+
+class AfpProjectSetup(unittest.TestCase):
+    """`afp project setup` and BMAD 7's installer (Story B). setup/afp.py runs in this process with its settings in a
+    temporary folder; every command it would run is recorded and played by a fake."""
+    LOCK7={'version':2,'skills':{'bmad':{'source':'bmad-code-org/BMAD-METHOD'}}}
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0,str(SOURCE.parent/'scripts'))
+        spec=importlib.util.spec_from_file_location('afp_for_setup_test',SOURCE.parent/'setup/afp.py');cls.afp=importlib.util.module_from_spec(spec);spec.loader.exec_module(cls.afp)
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup);self.base=Path(tmp.name).resolve()
+        self.repo=self.base/'repo';self.repo.mkdir();self.home=self.base/'home';self.home.mkdir();self.config=self.base/'config.json'
+        self.calls=[];self.node=0;self.installer=0;self.init=0;self.writes_lock=True;self.partial=False;self.generation=None;self.asked=[]
+        for patch in (mock.patch.dict(os.environ,{'AGENTIC_FLOW_CONFIG':str(self.config)}),mock.patch.object(self.afp.af,'HOME',self.home),
+                      mock.patch.object(self.afp,'INTERACTIVE',False),mock.patch.object(self.afp.subprocess,'run',self.fake),
+                      mock.patch.object(self.afp.shutil,'which',lambda name:None)):
+            patch.start();self.addCleanup(patch.stop)
+    def fake(self,cmd,**kw):
+        cmd=[str(part) for part in cmd];self.calls.append((cmd,kw.get('cwd')));done=lambda rc=0,out='',err='':subprocess.CompletedProcess(cmd,rc,out,err)
+        if cmd[0]=='git': return done(0,str(self.repo)+'\n' if 'rev-parse' in cmd else '')
+        if cmd[0]=='node': return done(self.node)
+        if cmd[0]=='npx':
+            if self.installer==127: raise FileNotFoundError('npx')
+            if self.writes_lock and (self.partial or not self.installer): (self.repo/'skills-lock.json').write_text(json.dumps(self.LOCK7))
+            return done(self.installer)
+        if 'bmad-generation' in cmd:
+            self.asked.append(cmd)
+            if self.generation is not None: return done(*self.generation)
+            return REAL_RUN([sys.executable,str(SOURCE/'manage.py'),'bmad-generation',cmd[-1]],capture_output=True,text=True)
+        if 'init' in cmd: return done(self.init)
+        return done()
+    real=staticmethod(subprocess.run)
+    def setting(self,**bmad): self.config.write_text(json.dumps({'version':1,'bmad':bmad}))
+    def setup(self,yes=True):
+        out=io.StringIO()
+        with contextlib.redirect_stdout(out),contextlib.redirect_stderr(out):
+            rc=self.afp.cmd_project_setup(argparse_ns(path=str(self.repo),name='Demo',yes=yes,dev=None,space=None,bot=None),self.afp.af.load())
+        return rc,out.getvalue()
+    def ran(self,word): return [cmd for cmd,_ in self.calls if word in cmd]
+    def recorded(self): return 'Demo' in ((self.afp.af.saved() or {}).get('projects') or {})
+    def stopped(self,rc,out,installer=False,init=False):
+        self.assertEqual(rc,1,out);self.assertIn('Demo was not recorded',out);self.assertFalse(self.recorded())
+        self.assertEqual(bool(self.ran('npx')),installer,out);self.assertEqual(bool(self.ran('init')),init,out)
+        self.assertFalse((self.repo/'.agentic').exists());self.assertNotIn('Recording the project',out)
+    def test_generation_command_prints_6_or_7_or_exits_3_and_writes_nothing(self):
+        def gen(): return self.real([sys.executable,'-B',str(SOURCE/'manage.py'),'bmad-generation',str(self.repo)],capture_output=True,text=True,cwd=self.base)
+        before=sorted(str(p) for p in self.base.rglob('*'));run=gen();self.assertEqual((run.returncode,run.stdout),(0,'6\n'))
+        (self.repo/'skills-lock.json').write_text(json.dumps(self.LOCK7));run=gen();self.assertEqual((run.returncode,run.stdout,run.stderr),(0,'7\n',''))
+        (self.repo/'skills-lock.json').write_text('{');run=gen();self.assertEqual((run.returncode,run.stdout),(3,''));self.assertIn('cannot be told',run.stderr);self.assertNotIn('Traceback',run.stderr)
+        (self.repo/'skills-lock.json').unlink();self.assertEqual(sorted(str(p) for p in self.base.rglob('*')),before)
+    def test_unset_runs_no_installer_and_does_not_ask_the_workflow(self):
+        for bmad in (None,{'version':None},{'version':''},{'modules':['method']}):
+            self.calls.clear();self.asked.clear()
+            if bmad is None: self.config.unlink(missing_ok=True)
+            else: self.setting(**bmad)
+            rc,out=self.setup();self.assertEqual(rc,0,out);self.assertFalse(self.ran('npx'));self.assertFalse(self.asked);self.assertTrue(self.ran('init'));self.assertTrue(self.recorded())
+    def test_installs_pinned_then_runs_init_and_says_what_is_next(self):
+        self.setting(version='7.2.1',modules=['method','tea']);rc,out=self.setup();self.assertEqual(rc,0,out)
+        (cmd,cwd),=[(c,d) for c,d in self.calls if c[0]=='npx']
+        self.assertEqual(cmd,['npx','-y','bmad-method@7.2.1','install','-m','method,tea','-t','claude-code,codex','-y']);self.assertEqual(Path(cwd),self.repo)
+        order=[c[0] if c[0] in ('npx','node') else ('init' if 'init' in c else 'gen' if 'bmad-generation' in c else None) for c,_ in self.calls];order=[o for o in order if o]
+        self.assertEqual(order,['gen','node','npx','gen','init']);self.assertTrue(self.recorded())
+        self.assertIn('bmad setup',out);self.assertIn('afp project setup',out);self.assertIn('mandatory review',out);self.assertIn('skills-lock.json',out);self.assertNotIn('repository none',out)
+        self.assertTrue(all(str(SOURCE/'manage.py') in c for c in self.asked))
+    def test_default_modules_and_the_setting_survives_a_save(self):
+        af=self.afp.af;self.assertEqual(af.DEFAULTS['bmad'],{'version':None,'modules':['method']})
+        cfg=af.load();self.afp.setkey(cfg,'bmad.version','"7.2.1"');af.save(cfg);self.assertEqual(af.load()['bmad'],{'version':'7.2.1','modules':['method']})
+        self.assertEqual(json.loads(self.config.read_text())['version'],1)
+        rc,out=self.setup();self.assertEqual(rc,0,out);self.assertEqual(self.ran('npx')[0][5],'method');self.assertEqual(af.load()['bmad']['version'],'7.2.1')   # recording the project keeps it
+        cfg=af.load();self.afp.setkey(cfg,'bmad.version','null');af.save(cfg);self.assertIsNone(af.load()['bmad']['version']);self.assertNotIn('bmad',json.loads(self.config.read_text()))
+    def test_a_setting_that_cannot_be_used_stops_before_anything_runs(self):
+        for bmad in ({'version':'latest'},{'version':'7'},{'version':'6.11.0'},{'version':7.2},{'version':'7.2.1 && x'},{'version':'7.2.1\n'},{'version':'07.2.1'},{'version':True},{'version':False},{'version':0},
+                     {'version':'7.2.1','modules':'method'},{'version':'7.2.1','modules':[]},{'version':'7.2.1','modules':['method','Bad']},{'version':'7.2.1','modules':['a;b']},
+                     {'version':'7.2.1','modules':['method','method']},{'version':'7.2.1','modules':[1]},{'version':'7.2.1','modules':['-t']}):
+            self.calls.clear();self.asked.clear();self.setting(**bmad);rc,out=self.setup();self.stopped(rc,out);self.assertFalse(self.asked,bmad);self.assertFalse(self.ran('node'),bmad);self.assertIn('bmad.',out)
+    def test_a_workflow_that_does_not_know_bmad_7_stops_and_names_the_fix(self):
+        self.setting(version='7.2.1')
+        for answer in ((2,'','usage: manage.py'),(0,'',''),(0,'8\n',''),(1,'7\n',''),(127,'','not found')):
+            self.calls.clear();self.generation=answer;rc,out=self.setup();self.stopped(rc,out);self.assertIn(str(SOURCE),out);self.assertIn('afp update',out)
+        self.assertEqual({kind:self.afp.workflow_fix(kind).split()[0] for kind in ('built-in','earlier','settings')},{'built-in':'run','earlier':'run','settings':'point'});self.assertIn('workflow switch',self.afp.workflow_fix('earlier'))
+    def test_a_damaged_lock_stops_with_the_workflows_reason(self):
+        self.setting(version='7.2.1');(self.repo/'skills-lock.json').write_text('[]');rc,out=self.setup();self.stopped(rc,out);self.assertIn('cannot be told',out)
+    def test_old_or_missing_node_stops(self):
+        self.setting(version='7.2.1')
+        for code in (1,127): self.calls.clear();self.node=code;rc,out=self.setup();self.stopped(rc,out);self.assertIn('Node.js 22',out)
+    def test_installer_failure_stops_before_init(self):
+        self.setting(version='7.2.1')
+        for code in (1,127): self.calls.clear();self.installer=code;rc,out=self.setup();self.stopped(rc,out,installer=True);self.assertIn('installer',out)
+        self.calls.clear();self.installer=1;self.partial=True;rc,out=self.setup();self.stopped(rc,out,installer=True);self.assertIn('git status',out)   # a failed installer that got as far as the lock
+    def test_zero_exit_without_a_bmad_7_lock_stops_before_init(self):
+        self.setting(version='7.2.1');self.writes_lock=False;rc,out=self.setup();self.stopped(rc,out,installer=True);self.assertIn('not a BMAD 7 install',out)
+    def test_failed_init_stops_and_records_nothing_with_or_without_the_setting(self):
+        self.init=3;rc,out=self.setup();self.stopped(rc,out,init=True)
+        self.calls.clear();self.setting(version='7.2.1');rc,out=self.setup();self.stopped(rc,out,installer=True,init=True)
+    def test_a_failure_leaves_an_earlier_record_as_it_was(self):
+        self.config.write_text(json.dumps({'version':1,'bmad':{'version':'7.2.1'},'projects':{'Demo':{'repo':str(self.repo),'bot':'kept'}}}));before=self.config.read_text()
+        self.installer=1;rc,out=self.setup();self.assertEqual(rc,1);self.assertEqual(self.config.read_text(),before)
+    def test_bmad_7_already_there_is_not_installed_again_even_beside_a_manifest(self):
+        self.setting(version='7.2.1');(self.repo/'skills-lock.json').write_text(json.dumps(self.LOCK7));(self.repo/'_bmad/_config').mkdir(parents=True);(self.repo/'_bmad/_config/manifest.yaml').write_text('version: 6.11.0\n')
+        rc,out=self.setup();self.assertEqual(rc,0,out);self.assertFalse(self.ran('npx'));self.assertFalse(self.ran('node'));self.assertTrue(self.ran('init'));self.assertIn('not installed again',out);self.assertTrue(self.recorded());self.assertNotIn('bmad setup',out)
+    def test_a_bmad_6_repository_stays_on_bmad_6(self):
+        self.setting(version='7.2.1');self.node=1   # Node is not looked at for a repository that is not installed into
+        for make in (lambda:((self.repo/'_bmad/_config').mkdir(parents=True),(self.repo/'_bmad/_config/manifest.yaml').write_text('')),
+                     lambda:(self.repo/'.agents/skills/bmad-help').mkdir(parents=True),lambda:(self.repo/'.claude/skills/bmad').mkdir(parents=True)):
+            shutil.rmtree(self.repo);self.repo.mkdir();self.calls.clear();self.config.write_text(json.dumps({'version':1,'bmad':{'version':'7.2.1'}}));make()
+            rc,out=self.setup();self.assertEqual(rc,0,out);self.assertFalse(self.ran('npx'));self.assertTrue(self.ran('init'));self.assertIn('stays on BMAD 6',out);self.assertTrue(self.recorded())
+        shutil.rmtree(self.repo);self.repo.mkdir();(self.repo/'.agents/skills/other').mkdir(parents=True);self.calls.clear();self.node=0;rc,out=self.setup();self.assertTrue(self.ran('npx'),out)
+    def test_declining_runs_no_installer_and_goes_on(self):
+        self.setting(version='7.2.1')
+        with mock.patch.object(self.afp,'INTERACTIVE',True),mock.patch('builtins.input',side_effect=lambda prompt='':'n' if 'Install BMAD' in prompt else ''):
+            rc,out=self.setup(yes=False)
+        self.assertEqual(rc,0,out);self.assertFalse(self.ran('npx'));self.assertTrue(self.ran('init'));self.assertTrue(self.recorded());self.assertIn('BMAD 6 baseline',out)
+    def test_accepting_the_install_runs_init_without_a_second_question(self):
+        self.setting(version='7.2.1');asked=[]
+        def answer(prompt=''): asked.append(prompt);return 'n' if "workflow's init" in prompt else ''
+        with mock.patch.object(self.afp,'INTERACTIVE',True),mock.patch('builtins.input',side_effect=answer): rc,out=self.setup(yes=False)
+        self.assertEqual(rc,0,out);self.assertTrue(self.ran('npx'));self.assertTrue(self.ran('init'));self.assertFalse([p for p in asked if "workflow's init" in p])
+    def test_documents(self):
+        readme=(SOURCE.parent/'README.md').read_text()
+        for text in ('bmad.version','bmad.modules','bmad setup','not recorded'): self.assertIn(text,readme)
+        self.assertIn('bmad-generation',(SOURCE/'README.md').read_text());self.assertIn('\n151. ',(SOURCE.parent/'DECISIONS-2026-12-16.md').read_text())
+
+
+def argparse_ns(**kw):
+    import argparse
+    return argparse.Namespace(**kw)
+
+
 if __name__=='__main__':unittest.main()
