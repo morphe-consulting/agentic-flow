@@ -52,7 +52,7 @@ Each is groomed by two blind passes and approved in scope before any code, then 
 | 0d2a (merged, PR #5) | `skills own` pairs a project's own skills across the two folders with relative links and removes the workflow's links; no copying. Covers ExecutableOS. `bmad7-0d2a-skills-own-links.md` | 0d1 | 3 |
 | 0d2b (merged, PR #6) | `skills own` copies the workflow's skills into a project that has none, with a resumable copy and the licence notice. Covers canwe-services. `bmad7-0d2b-skills-own-copy.md` | 0d2a | 5 |
 | 0b (merged, PR #3) | The texts say "the project's own skills": the block `init` writes, `POLICY.md`, the workflow's skill, with a fallback to the workflow's or plugin's copy where a project has none | none | 2 |
-| 0c | An explicit command checks every recorded project, lists differing copies, then removes the machine-wide BMAD links this installer made; afterwards the machine set-up no longer creates them; undo restores them. `bmad7-0c-machine-links.md` | 0b, 0d2b | 5 |
+| 0c (merged, PR #7) | An explicit command checks every recorded project, lists differing copies, then removes the machine-wide BMAD links this installer made; afterwards the machine set-up no longer creates them; undo restores them. `bmad7-0c-machine-links.md` | 0b, 0d2b | 5 |
 | A1 | The workflow recognises a BMAD 7 project: detection, no BMAD 6 scaffold, project links, BMAD 6 output frozen by fixtures | 0c | 3 |
 | A2 | The independent review is effective in a BMAD 7 project's saved configuration, across all four layers, and nothing is written unless it is | A1 | 5 to 8; may split again |
 | B | `afp project setup` runs BMAD's installer when the machine asks for it, and stops on any failure | A2 | 3 |
@@ -87,3 +87,13 @@ copy) and the per-repository pull requests.
 - `workflow/terminal/bmad-context.py` loads BMAD 6 skills from the shared folder for the `agent`
   terminal's discovery and party modes, whatever the project carries.
 - bmad-loop 0.13; the cloud plugin's BMAD 7 skills; moving a BMAD 6 repository to BMAD 7; the pilot.
+
+## Process from Story 0c on (owner, 2026-12-22)
+
+One grooming round, no regroom. The implementer verifies the mechanics, builds with tests first and runs
+mutation checks. One Codex review, run in the cloud session (Codex is signed in there). The implementer
+fixes the findings that are real behaviour defects, lists the others in the pull request as follow-ups,
+and asks the owner once to merge.
+
+Follow-up open from 0c: an in-process test that `afp update`, `afp install` and `afp project setup` run no
+command containing `machine` (M7).
