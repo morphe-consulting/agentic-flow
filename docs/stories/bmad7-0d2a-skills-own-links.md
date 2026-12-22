@@ -74,12 +74,15 @@ everything outside the two skill folders. Every writing test compares all of tha
 (bytes, modes, link texts), with a sentinel outside the project that an obstruction points at.
 
 L8. **Afterwards.** After a run that was not held and in which no step failed, no entry in either folder
-is an installer link or an in-project absolute link. A second run plans nothing, writes nothing, creates
+is an installer link, and no in-project absolute link stands opposite a real skill. An in-project
+absolute link with no real skill opposite it leads somewhere else in the project: it is left, reported as
+blocked, and the exit is 1. A second run plans nothing, writes nothing, creates
 no `backups/` folder, and exits as the first did unless that was a failure.
 
-L9. **Exit 1:** L3; L4's hold; a blocked name; an obstruction; a nested outside link; a nested
-repository; real copies of one name that differ; a file or folder inside an entry that could not be
-inspected; a step that failed. Whether the result is committed does not affect this command's exit.
+L9. **Exit 1:** L3; L4's hold; a step that failed; and, after the run, any reason `skills check` would
+give other than those about git and the commit (a blocked name shows as `unpaired`; also `obstruction`,
+`differs`, `nested-outside-link`, `nested-repository`, `inspection-failed`, `in-project-absolute-link`).
+The command names them. Whether the result is committed does not affect this command's exit.
 
 L10. **Plan and dry run.** The command prints its plan before writing: links to create, to replace
 (with the former text) and to remove, and names blocked or held. `--dry-run` prints the same plan,
@@ -111,6 +114,8 @@ exit codes, the commit step and what it removes, and no longer call it planned.
 ## Known and accepted
 
 - A project with no BMAD skills of its own gets nothing from this command until 0d2b.
+- `--dry-run` predicts the exit from the state before the run. In one corner it can say 0 where the run
+  says 1: a relative link whose only target was a workflow link the run removes.
 - Two runs on one project at the same time are not guarded against.
 - A killed process leaves no manifest for that run; running the command again finishes the links.
 - Until 0c the machine-wide links exist and Claude Code prefers them.
