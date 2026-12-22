@@ -1,0 +1,37 @@
+# Changelog
+
+What changed for someone who installs or updates. Decisions and their reasons are in
+`DECISIONS-2026-12-16.md`.
+
+## 2.1.0 (not yet released)
+
+**Releases.** A new install follows the `stable` branch, which moves only at a release. `afp update` says
+which branch a clone follows; `afp update --channel stable` or `--channel main` changes it. Machines set up
+before this keep following `main` until someone moves them.
+
+**BMAD 7.**
+- A project whose `skills-lock.json` names BMAD's own repository is recognised as BMAD 7: set-up adds no
+  BMAD 6 skills, scaffold or review customization to it.
+- In a BMAD 7 project the mandatory independent review is written into the two team files under
+  `_bmad/custom` and accepted only when BMAD's own resolver finds it effective.
+- With `bmad.version` set, `afp project setup` runs BMAD's installer in a repository that has no BMAD. A
+  set-up that fails now exits non-zero and records nothing.
+
+**Project skills.**
+- `agentic-flow skills check` says whether a project carries and has committed its own skills.
+- `agentic-flow skills own` makes a project's skills its own (links, or a copy with the licence notice).
+- `agentic-flow skills machine check|retire|restore` deals with the machine-wide BMAD skill links.
+
+**The machine guard.** `afp guard` lists what ended agent sessions left running and, with `--apply`, stops
+it; `afp guard install` runs that every 10 minutes. Not installed by anything else.
+
+**Fixes.**
+- `afp hours --apply` and other first arguments starting with a dash were refused by the command line.
+- Saving settings dropped any nested key named `version`.
+
+**Tests.** The suites run on Linux and macOS for every pull request and nightly.
+
+## 2.0.0 (2026-12-21)
+
+The development workflow (`workflow/`) moved into this repository; the npm launcher, the installer and the
+process ship together.

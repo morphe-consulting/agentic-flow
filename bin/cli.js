@@ -8,7 +8,8 @@
 // Launcher options (taken out before the rest goes to afp):
 //   --directory <path>   where the process repository lives (default ~/code/agentic-flow; a clone already at
 //                        ~/code/agentic-flow-process, the repository's earlier name, is used instead)
-//   --ref <tag|branch>   clone this branch or release tag instead of main (a tag cannot be updated with `update`)
+//   --ref <tag|branch>   clone this branch or release tag instead of the released one (`stable`); `--ref main`
+//                        follows every merge. A tag cannot be updated with `update`
 //   --repo <url>         clone from here (default: the team repository)
 //
 // It clones the repository if it is not there, finds Python 3.9 or later, then runs setup/afp.py with
@@ -39,6 +40,21 @@ function has(cmd) {
 
 function run(cmd, args, opts = {}) {
   return spawnSync(cmd, args, { stdio: 'inherit', ...opts }).status;
+}
+
+// true or false when the repository answered; null when it could not be asked (that is not "no such branch").
+function remoteHasBranch(repo, name) {
+  const r = spawnSync('git', ['ls-remote', '--heads', repo, name], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  if (r.status === 0) return r.stdout.split('\n').some((line) => line.trim().endsWith(`refs/heads/${name}`));
+  if (has('gh') && /github\.com[/:]/.test(repo)) {   // a private repository git cannot read yet, but gh can
+    const slug = repo.replace(/^.*github\.com[/:]/, '').replace(/\.git$/, '');
+    const g = spawnSync('gh', ['api', `repos/${slug}/branches/${name}`, '--silent'], { encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'] });
+    if (g.status === 0) return true;
+    // 404 is also what GitHub says of a repository this account cannot see: only when the repository
+    // itself answers is a missing branch really missing.
+    if (/404|Not Found/i.test(g.stderr || '') && spawnSync('gh', ['api', `repos/${slug}`, '--silent'], { stdio: 'ignore' }).status === 0) return false;
+  }
+  return null;
 }
 
 function findPython() {
@@ -89,7 +105,17 @@ function main() {
       return 1;
     }
     fs.mkdirSync(path.dirname(dir), { recursive: true });
-    ref = ref || 'main';   // a branch, so `afp update` can pull it forward later
+    // A branch, so `afp update` can pull it forward later. `stable` is moved to each release; `main` takes
+    // every merge. A repository without `stable` (a fork, an older copy) is cloned at `main`.
+    if (!ref) {
+      const released = remoteHasBranch(repo, 'stable');
+      if (released === null) {
+        console.error('Could not ask the repository which branches it has. Check the network, or sign in to GitHub first');
+        console.error('(gh auth login, then gh auth setup-git). To choose yourself, add  --ref stable  or  --ref main.');
+        return 1;
+      }
+      ref = released ? 'stable' : 'main';
+    }
     console.log(`Cloning the process repository (${ref}) into ${dir}`);
     let code = run('git', ['clone', '--branch', ref, repo, dir]);
     if (code !== 0 && has('gh')) {
