@@ -45,6 +45,17 @@ class Provisioning(unittest.TestCase):
         self.assertTrue((self.project/'.bmad-loop/profiles/executable-review.toml').exists())
         self.assertEqual(policy['review']['trigger'],'always')
         w2=m.Writer();m.init(self.project,w2);self.assertEqual(w2.changes,[])
+    def test_init_and_machine_setup_write_the_projects_own_skills_sentence(self):
+        # Story 0b: every place the block is written carries the new sentence, once, and not the old.
+        (self.project/'AGENTS.md').write_text('Mine.\n')
+        m.init(self.project,m.Writer());m.globals_setup(m.Writer())
+        want="workflow's copy at `"+str(m.ROOT/'skills')+"`."
+        for path in (self.project/'AGENTS.md',self.project/'CLAUDE.md',m.HOME/'.claude/CLAUDE.md',m.HOME/'.codex/AGENTS.md'):
+            text=path.read_text()
+            self.assertEqual(text.count(want),1,path);self.assertEqual(text.count(m.START),1,path)
+            self.assertIn('For BMAD skills use the ones installed\nin this project',text)
+            self.assertNotIn('For shared BMAD skills prefer',text)
+        self.assertTrue((self.project/'AGENTS.md').read_text().startswith('Mine.\n'))
     def test_existing_bmad_data_untouched(self):
         p=self.project/'_bmad/config.toml';p.parent.mkdir()
         p.write_text('[core]\nproject_name="Unique"\n')
@@ -261,6 +272,93 @@ class Provisioning(unittest.TestCase):
         self.assertEqual(len(handlers),2)
         self.assertTrue(any(h['command']=='keep-unrelated-hook' for h in handlers))
         self.assertFalse(any(old in h['command'] for h in handlers))
+
+class ProjectSkillsWording(unittest.TestCase):
+    # Story 0b: BMAD's skills belong to the project. The workflow's copy is used only where a
+    # project has no BMAD skills at all (owner, 2026-12-21).
+    OLD='For shared BMAD skills prefer'
+    BLOCK="""<!-- executable-workflow:start -->
+## Executable workflow adoption — 2026-09-11
+
+Read `{policy}` for the shared development defaults.
+This owner-approved adoption supersedes older workflow routing in this file: either
+Claude or Codex implements; a fresh Codex/Astra session performs independent QA, with
+fresh Claude fallback only on provider unavailability; the work tracker is the status
+authority (revised 2026-12-17), and local sprint artifacts hold the plan and the evidence.
+Preserve existing in-flight status data, project-specific schemas and writers until
+a tested migration; a local status file is a generated mirror of the tracker, never a
+second authority.
+Keep this project's architecture, commands, account IDs, deployment restrictions,
+and documentation source of truth. Humans retain merge and acceptance authority.
+Read both AGENTS.md and CLAUDE.md when present. For BMAD skills use the ones installed
+in this project (`.claude/skills`, `.agents/skills`) and apply this project's
+`_bmad/custom` overrides. Only where the project has no BMAD skills at all, use the
+workflow's copy at `{skills}`.
+Use `agentic-flow qa <output.json> <prompt>` for independent code review.
+When EXECUTABLE_QA_SESSION=1, review directly and never recursively launch QA.
+<!-- executable-workflow:end -->"""
+    NEW_SENTENCE=("For BMAD skills use the ones installed\nin this project (`.claude/skills`, `.agents/skills`) and apply this project's\n"
+                  "`_bmad/custom` overrides. Only where the project has no BMAD skills at all, use the\nworkflow's copy at `{skills}`.")
+    OLD_SENTENCE="For shared BMAD skills prefer\n`{skills}` and apply this project's `_bmad/custom` overrides."
+
+    class Capture:
+        def __init__(self): self.out={}
+        def write(self,path,content): self.out[Path(path)]=content
+
+    def generate(self,path):
+        w=self.Capture();m.instructions(Path(path),w);return w.out[Path(path)]
+
+    def block(self,path):
+        return self.BLOCK.format(policy=m.shared('POLICY.md',Path(path)),skills=m.shared('skills',Path(path)))
+
+    def old_block(self,path):
+        skills=m.shared('skills',Path(path))
+        old=self.block(path).replace(self.NEW_SENTENCE.format(skills=skills),self.OLD_SENTENCE.format(skills=skills))
+        self.assertIn(self.OLD,old)
+        return old
+
+    def test_empty_file_gets_exactly_the_block(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'AGENTS.md'
+            self.assertEqual(self.generate(p),self.block(p)+'\n')
+            self.assertIn('`'+str(m.ROOT/'skills')+'`',self.block(p))
+
+    def test_old_block_is_replaced_once_and_surroundings_kept_as_before(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'CLAUDE.md'
+            p.write_text('# Mine\n\nabove\n\n'+self.old_block(p)+'\n\nbelow\n')
+            out=self.generate(p)
+            self.assertEqual(out,'# Mine\n\nabove\n\n'+self.block(p)+'\n\nbelow\n')
+            self.assertEqual(out.count(m.START),1);self.assertNotIn(self.OLD,out)
+            p.write_text(out)
+            self.assertEqual(self.generate(p),out)  # a second run changes nothing
+
+    def test_only_the_skills_sentence_differs_from_the_previous_block(self):
+        # The block as it was before this story, with its skills sentence swapped, is the block now.
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'AGENTS.md';skills=m.shared('skills',p)
+            before=self.old_block(p)
+            self.assertEqual(before.replace(self.OLD_SENTENCE.format(skills=skills),self.NEW_SENTENCE.format(skills=skills)),
+                             self.generate(p).rstrip('\n'))
+
+    def test_this_repositorys_own_copies_match_what_is_generated(self):
+        for name in ('AGENTS.md','CLAUDE.md'):
+            p=SOURCE/name
+            self.assertEqual(self.generate(p),p.read_text(),name)
+            self.assertIn("workflow's copy at `skills`.",p.read_text())
+
+    def test_policy_skill_and_readme_say_the_projects_own_skills(self):
+        flat=lambda name:' '.join((SOURCE/name).read_text().split())
+        policy=flat('POLICY.md')
+        self.assertIn("Use the BMAD skills installed in the project, and treat that set as complete. Only where a project has no BMAD skills at all (for example a folder not yet set up), use the workflow's own copy: ~/.local/share/agentic-flow/skills, or the plugin's skills in a cloud session. Retain project customizations from _bmad/custom.",policy)
+        self.assertNotIn('shared skill baseline',policy)
+        skill=flat('skills/agentic-flow/SKILL.md')
+        self.assertIn("Use the BMAD skills installed in the target project (`.claude/skills`, `.agents/skills`) and treat that set as complete; only where the project has no BMAD skills at all, use the copy beside this skill. Resolve project-root to the actual target, never to the shared skill directory.",skill)
+        self.assertNotIn('shared BMAD skill baseline',skill)
+        readme=flat('README.md')
+        self.assertIn("Each project carries its own BMAD skills; the workflow's copy is the fallback for a project that has none.",readme)
+        self.assertNotIn('shared skill library is discoverable',readme)
+
 
 class Portability(unittest.TestCase):
     def test_estate_paths_are_relative_to_the_code_root(self):

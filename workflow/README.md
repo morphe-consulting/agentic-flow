@@ -45,9 +45,10 @@ bot as draft PRs.
 - Humans retain merge, deployment, and acceptance decisions.
 
 `POLICY.md` is the common policy. Global Claude/Codex instructions point to it.
-The shared skill library is discoverable by both clients; each configured project
-also has native hook settings, review customizations, and Codex access to its
-Claude-specific skills. Existing custom instructions and integrations are retained.
+Each project carries its own BMAD skills; the workflow's copy is the fallback for a
+project that has none. Each configured project also has native hook settings, review
+customizations, and Codex access to its Claude-specific skills. Existing custom
+instructions and integrations are retained.
 
 ## Terminal
 
