@@ -169,8 +169,25 @@ a skill folder is a symlink or is blocked by a file, and says so.
 no scaffold under `_bmad`, no migration of legacy settings, no `review_layers` customization (BMAD 7
 halts a skill on a key it does not declare), and it makes, repoints and mirrors no link to this
 workflow's `bmad-*` skills. Everything else is as for any project, and the settings file's `baseline`
-says BMAD 7. The mandatory independent review is not yet configured in a BMAD 7 project's own
-configuration; `init` says so each time, and `POLICY.md` still requires the review. A
+says BMAD 7.
+
+In a BMAD 7 project that is ready (both `bmad-build-auto` and `bmad-code-review` installed as real
+files, `_bmad/scripts/resolve_customization.py` and `_bmad/config.toml` present, which BMAD's own setup
+creates), `init` configures the mandatory independent review before it writes anything else. It adds
+one block to each skill's team file `_bmad/custom/<skill>.toml`, between `# agentic-flow:review:start`
+and `# agentic-flow:review:end` as the file's last lines: the review as a lens in both
+`workflow.quick_lenses` and `workflow.thorough_lenses`, and the built-in lenses of each list blanked.
+Then it runs BMAD's resolver for both skills and accepts the result only if, in BMAD's own merge of
+every layer (rules files, team files, personal files, an outer workspace), the review lens is there
+once with its instruction and no `when`, the built-in lenses are off, `workflow.review` is not `none`,
+and BMAD's check of the files passes. If not, both files are put back exactly as they were, nothing
+else is written in the project, and `init` stops with what was wrong and which files to look at. It
+will never edit what a team or a person wrote: a team file with its own entry for one of those lenses,
+lists written inline, content after the block, or a personal or rules file that switches the review
+off each stop the run until the owner of that file changes it. A project that is not ready is left as
+described above and `init` says what is missing and that the review is not yet configured;
+`POLICY.md` requires the review either way. `init` runs the project's own copy of BMAD's resolver, as
+every BMAD 7 skill does: run it only on a repository you trust. A
 `skills-lock.json` that is a link, is not a regular file, or is not a JSON object stops `init` before
 it writes anything, because the project's BMAD version is then unknown. Without a lock, or with a
 lock naming anything else, the project is BMAD 6 and `init` behaves as before.

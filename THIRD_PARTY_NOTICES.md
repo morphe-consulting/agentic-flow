@@ -8,7 +8,8 @@ those licences; the MIT licence in `LICENSE` covers only Morphe Consulting's own
 Copied into `workflow/baseline/_bmad/`, `workflow/skills/bmad-*`, `workflow/imported-agents/bmm-*` and
 `workflow/agents/bmad-*/` (the BMM subagents): BMAD Method core and BMM
 (6.11.0), BMad Builder (v2.2.1), Creative Intelligence Suite (v0.3.1), Test Architect (v1.23.3) and
-bmad-loop (v0.11.0), from https://github.com/bmad-code-org.
+bmad-loop (v0.11.0), from https://github.com/bmad-code-org. Also `workflow/tests/fixtures/bmad7/`: four
+files of BMAD Method 7.2.1 used only by tests (its customization resolver and two skills' settings).
 
 BMad™, BMad Method™ and BMad Core™ are trademarks of BMad Code, LLC; their use here grants no right
 to use them for any other purpose (see https://github.com/bmad-code-org/BMAD-METHOD/blob/main/TRADEMARK.md).

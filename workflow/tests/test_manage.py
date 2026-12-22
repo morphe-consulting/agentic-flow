@@ -2490,4 +2490,181 @@ class Bmad7Recognise(SkillsCase):
         self.assertIn('BMAD 7',flat(SOURCE.parent/'README.md'));self.assertIn('\n149. ',(SOURCE.parent/'DECISIONS-2026-12-16.md').read_text())
 
 
+# ---- Story A2: the review in a BMAD 7 project's own configuration, checked by BMAD's resolver ----
+class Bmad7Review(SkillsCase):
+    # The fixtures are BMAD 7.2.1's own resolver and the two skills' own customize.toml
+    # (bmad-code-org/BMAD-METHOD at 466d3822ba28eeff215d08a52500b2aa4df06cf3, MIT; see fixtures/bmad7/NOTICE.md).
+    F=SOURCE/'tests/fixtures/bmad7';LOCK7=Bmad7Recognise.LOCK7;SKILLS=('bmad-build-auto','bmad-code-review')
+    BUILTIN={'quick_lenses':['quick'],'thorough_lenses':['blind-hunter','edge-case-hunter','verification-gap','intent-alignment']}
+    def seven(self,name='seven',where='.agents/skills'):
+        P=self.base/name;P.mkdir();(P/'skills-lock.json').write_text(self.LOCK7)
+        for skill in self.SKILLS:
+            d=P/where/skill;d.mkdir(parents=True);(d/'SKILL.md').write_text(f'---\nname: {skill}\n---\n');shutil.copy(self.F/f'{skill}.customize.toml',d/'customize.toml')
+        (P/'_bmad/scripts').mkdir(parents=True)
+        for n in ('resolve_customization.py','config_utils.py'): shutil.copy(self.F/n,P/'_bmad/scripts'/n)
+        (P/'_bmad/config.toml').write_text('[core]\nproject_name = "seven"\n');return P
+    def team(self,P,skill,text,end='.toml',raw=False):
+        path=P/'_bmad/custom'/f'{skill}{end}';path.parent.mkdir(exist_ok=True)
+        path.write_bytes(text if raw else text.encode());return path
+    def init(self,P):
+        out=io.StringIO()
+        with contextlib.redirect_stdout(out): w=m.Writer();m.init(P,w);w.finish()
+        return out.getvalue(),w
+    def resolved(self,P,skill,where='.agents/skills'):
+        done=subprocess.run([sys.executable,str(P/'_bmad/scripts/resolve_customization.py'),'--skill',str(P/where/skill),'--project-root',str(P)],capture_output=True,text=True,cwd=P)
+        return json.loads(done.stdout)['workflow']
+    def effective(self,P,skill,where='.agents/skills'):
+        flow=self.resolved(P,skill,where)
+        for name,builtin in self.BUILTIN.items():
+            ours=[l for l in flow[name] if l['id']=='executable-codex-qa']
+            self.assertEqual(len(ours),1);self.assertEqual(ours[0]['instruction'],m.review_recipe());self.assertNotIn('when',ours[0])
+            self.assertEqual([l['id'] for l in flow[name] if l['id'] in builtin and l['instruction']==''],builtin,(skill,name))
+        return flow
+    def refused(self,P,*says,call=None):
+        # The run must raise, name what the test expects, and leave the project, the record folder and the writer as they were.
+        before=_snapshot(P);kept=_snapshot(m.ROOT/'backups');w=m.Writer()
+        with self.assertRaises(ValueError) as stop,contextlib.redirect_stdout(io.StringIO()): (call or (lambda w:m.init(P,w)))(w)
+        for say in says: self.assertIn(say,str(stop.exception))
+        self.assertEqual(_snapshot(P),before,str(stop.exception));self.assertEqual(w.changes,[]);self.assertEqual(_snapshot(m.ROOT/'backups'),kept)
+        return str(stop.exception)
+
+    def test_the_recipe_is_the_one_bmad_6_gets(self):
+        P=self.base/'six';P.mkdir();w=m.Writer();m.customize(P,'bmad-build-auto',w)
+        six=tomllib.loads((P/'_bmad/custom/bmad-build-auto.toml').read_text())['workflow']['review_layers']
+        self.assertEqual([l['instruction'] for l in six if l['id']=='executable-codex-qa'],[m.review_recipe()]);self.assertIn('agentic-flow qa-file',m.review_recipe())
+    def test_a_ready_project_gets_the_review_checked_by_bmad_itself(self):
+        for where in ('.agents/skills','.claude/skills'):
+            P=self.seven('at-'+where.split('/')[0].strip('.'),where);start=_snapshot(P)
+            said,w=self.init(P)
+            self.assertIn(f"{P} is a BMAD 7 project: the independent review is configured in its team files for bmad-build-auto and bmad-code-review, and checked by BMAD's resolver",said)
+            self.assertNotIn('not yet configured',said)
+            for skill in self.SKILLS:
+                flow=self.effective(P,skill,where);self.assertEqual(flow['review'],'quick' if skill=='bmad-build-auto' else 'thorough')
+                text=(P/'_bmad/custom'/f'{skill}.toml').read_text()
+                self.assertTrue(text.startswith(m.B7_START+'\n'));self.assertTrue(text.endswith(m.B7_END+'\n'))
+            after=_snapshot(P)
+            self.assertEqual(sorted(k for k in after if k.startswith('_bmad/') and k not in start),['_bmad/custom','_bmad/custom/bmad-build-auto.toml','_bmad/custom/bmad-code-review.toml'])
+            self.assertEqual({k:v for k,v in after.items() if k.startswith('_bmad/') and k in start},{k:v for k,v in start.items() if k.startswith('_bmad/')})   # BMAD's own files as they were
+            recorded=[c['path'] for c in w.changes if '/_bmad/' in c['path']];self.assertEqual(sorted(recorded),sorted(str(P/'_bmad/custom'/f'{s}.toml') for s in self.SKILLS))
+            self.assertEqual(json.loads((P/'.agentic-flow.json').read_text())['baseline'],"BMAD 7 (the project's own install; see skills-lock.json)")
+            said2,w2=self.init(P);self.assertEqual(_snapshot(P),after);self.assertEqual(w2.changes,[]);self.assertIn("checked by BMAD's resolver",said2)   # a second run
+            (P/'_bmad/custom/bmad-code-review.user.toml').write_text('[workflow]\nreview = "none"\n')                                     # and it checks again each time
+            self.refused(P,'bmad-code-review: workflow.review is \'none\'')
+    def test_a_project_that_is_not_ready_is_left_as_a1_leaves_it(self):
+        cases={'no-skill':lambda P:shutil.rmtree(P/'.agents/skills/bmad-code-review'),'no-shipped':lambda P:os.remove(P/'.agents/skills/bmad-build-auto/customize.toml'),
+               'no-resolver':lambda P:os.remove(P/'_bmad/scripts/resolve_customization.py'),'no-config':lambda P:os.remove(P/'_bmad/config.toml'),
+               'linked-skill':lambda P:(os.rename(P/'.agents/skills/bmad-build-auto',P/'kept'),os.symlink(P/'kept',P/'.agents/skills/bmad-build-auto'))}
+        for name,spoil in cases.items():
+            P=self.seven(name);spoil(P);under={k:v for k,v in _snapshot(P).items() if k.startswith('_bmad')}
+            said,w=self.init(P);self.assertIn('is a BMAD 7 project: its BMAD files were left as they are, and the independent review is not yet configured',said)
+            self.assertIn({'no-skill':'the skill bmad-code-review is not installed','no-shipped':'the skill bmad-build-auto is not installed','linked-skill':'the skill bmad-build-auto is not installed',
+                           'no-resolver':"BMAD's resolver is missing",'no-config':"BMAD's configuration is missing"}[name],said)
+            self.assertEqual({k:v for k,v in _snapshot(P).items() if k.startswith('_bmad')},under);self.assertTrue((P/'AGENTS.md').is_file())
+            said=self.refused(P,'BMAD 7 project','not ready for the review','not supported yet',call=lambda w:m.customize(P,'bmad-build-auto',w))
+    def test_a_teams_own_content_is_kept_byte_for_byte(self):
+        P=self.seven();mine=(b'\xef\xbb\xbf# team notes\r\n[workflow]\r\nreview = "thorough"\r\npersistent_facts = ["be kind"]\r\n\r\n[[workflow.quick_lenses]]\r\nid = "team-quick"\r\ninstruction = "look"\r\n'
+                             b'\r\n[[workflow.thorough_lenses]]\r\nid = "team-deep"\r\ninstruction = "look hard"\r\nwhen = "always"  \t')
+        path=self.team(P,'bmad-build-auto',mine,raw=True);os.chmod(path,0o640)
+        old=self.team(P,'bmad-code-review','# keep\n[workflow]\non_complete = "say done"\n\n# executable-workflow:start\n[[workflow.review_layers]]\nid = "executable-codex-qa"\ninstruction = "old"\n# executable-workflow:end\n')
+        self.init(P)
+        got=path.read_bytes();self.assertTrue(got.startswith(mine+b'\r\n\r\n'+m.B7_START.encode()+b'\r\n'));self.assertNotIn(b'\n',got.replace(b'\r\n',b''));self.assertEqual(stat.S_IMODE(os.stat(path).st_mode),0o640)
+        flow=self.effective(P,'bmad-build-auto');self.assertEqual(flow['review'],'thorough');self.assertEqual(flow['persistent_facts'],['be kind'])
+        self.assertIn('team-quick',[l['id'] for l in flow['quick_lenses']]);self.assertEqual([l['when'] for l in flow['thorough_lenses'] if l['id']=='team-deep'],['always'])
+        text=old.read_text();self.assertTrue(text.startswith('# keep\n[workflow]\non_complete = "say done"\n\n'+m.B7_START+'\n'));self.assertNotIn('review_layers',text)   # BMAD 6's block is gone
+        self.assertEqual(self.effective(P,'bmad-code-review')['on_complete'],'say done')
+        before=_snapshot(P);self.init(P);self.assertEqual(_snapshot(P),before)
+    def test_whatever_defeats_the_review_stops_the_run_and_says_where(self):
+        lens=lambda name,body: f'[[workflow.{name}]]\n{body}\n'
+        cases=[('team review none',('bmad-build-auto','.toml','[workflow]\nreview = "none"\n'),"bmad-build-auto: workflow.review is 'none'"),
+               ('auto for code review',('bmad-code-review','.toml','[workflow]\nreview = "auto"\n'),"bmad-code-review: workflow.review is 'auto'; it must be one of quick, thorough"),
+               ('personal review none',('bmad-code-review','.user.toml','[workflow]\nreview = "none"\n'),"workflow.review is 'none'"),
+               ('personal re-enables',('bmad-build-auto','.user.toml',lens('thorough_lenses','id = "blind-hunter"\ninstruction = "hunt"')),'workflow.thorough_lenses: the built-in lens blind-hunter is switched on again'),
+               ('personal blanks ours',('bmad-build-auto','.user.toml',lens('quick_lenses','id = "executable-codex-qa"\ninstruction = ""')),'workflow.quick_lenses: the review lens executable-codex-qa does not have the review as its instruction'),
+               ('personal conditions ours',('bmad-code-review','.user.toml',lens('thorough_lenses','id = "executable-codex-qa"\ninstruction = '+json.dumps(m.review_recipe())+'\nwhen = ""')),'has a `when` condition'),
+               ('bmad 6 personal leftover',('bmad-build-auto','.user.toml',lens('review_layers','id = "executable-codex-qa"\ninstruction = "x"')),"BMAD's check: unknown customization key `workflow.review_layers`"),
+               ('team unknown key',('bmad-code-review','.toml','[workflow]\nbogus = 1\n'),"BMAD's check: unknown customization key `workflow.bogus`"),
+               ('personal wrong type',('bmad-code-review','.user.toml','[workflow]\nreview = 7\n'),"`workflow.review` expected str, got int (file "),
+               ('team rule',('rules','.toml','[[rules]]\nmatch = "bmad-build-auto"\n[rules.workflow]\nreview = "none"\n'),None),
+               ('personal rule',('rules','.user.toml','[[rules]]\nmatch = "bmad-*"\n[rules.workflow]\nreview = "none"\n'),None)]
+        for name,(skill,end,text),say in cases:
+            P=self.seven(name.replace(' ','-'));path=self.team(P,skill,text,end)
+            if say is None:   # a rules file: first that BMAD itself reads the rule as the test wrote it
+                self.assertEqual(self.resolved(P,'bmad-build-auto')['review'],'none',name)
+                say="workflow.review is 'none'"
+            said=self.refused(P,say,f'The independent review is not effective in {P}, so nothing was written there','Files to look at:',str(path))
+            os.remove(path);self.init(P)                                         # put right, it goes through
+    def test_a_team_file_that_is_not_in_order_is_refused_before_anything_is_written(self):
+        block=lambda:'\n'+m.bmad7_block({'quick_lenses':['quick'],'thorough_lenses':[]})
+        cases=[('inline list','[workflow]\nquick_lenses = []\n','Write those lists as tables, not inline'),
+               ('own review lens','[[workflow.quick_lenses]]\nid = "executable-codex-qa"\ninstruction = ""\n',"has its own entry for the lens 'executable-codex-qa' in workflow.quick_lenses"),
+               ('own built-in','[[workflow.thorough_lenses]]\nid = "blind-hunter"\ninstruction = "on again"\n',"has its own entry for the lens 'blind-hunter' in workflow.thorough_lenses"),
+               ('built-in in the other list','[[workflow.quick_lenses]]\nid = "blind-hunter"\ninstruction = "here instead"\n',"has its own entry for the lens 'blind-hunter' in workflow.quick_lenses"),
+               ('not toml','[workflow\n','is not valid TOML'),
+               ('two starts',m.B7_START+'\n'+m.B7_START+'\n'+m.B7_END+'\n','are not one pair in order'),
+               ('end only','[workflow]\n'+m.B7_END+'\n','are not one pair in order'),
+               ('wrong order',m.B7_END+'\n'+m.B7_START+'\n','are not one pair in order'),
+               ('old pair broken','# executable-workflow:start\n[workflow]\n','are not one pair in order'),
+               ('content after','[workflow]\n'+block()+'when = "never"\n','there is content after # agentic-flow:review:end')]
+        for name,text,say in cases:
+            P=self.seven(name.replace(' ','-'));path=self.team(P,'bmad-build-auto',text);self.refused(P,say,str(path))
+        P=self.seven('not-utf8');path=self.team(P,'bmad-code-review',b'\xff\xfe[workflow]\n',raw=True);self.refused(P,'is not UTF-8',str(path))
+        (self.base/'elsewhere').mkdir();outside=self.base/'elsewhere/team.toml';outside.write_text('[workflow]\n')
+        for name,make,say in (('linked bmad',lambda P:(os.rmdir(P/'_bmad/custom'),os.rename(P/'_bmad',self.base/'elsewhere/bmad'),os.symlink(self.base/'elsewhere/bmad',P/'_bmad')),f'_bmad is a symlink'),
+                              ('linked file',lambda P:os.symlink(outside,P/'_bmad/custom/bmad-build-auto.toml'),'is a symlink'),
+                              ('dangling file',lambda P:os.symlink(self.base/'nowhere',P/'_bmad/custom/bmad-build-auto.toml'),'is a symlink'),
+                              ('folder there',lambda P:(P/'_bmad/custom/bmad-build-auto.toml').mkdir(),'is not a regular file'),
+                              ('linked custom',lambda P:(os.rmdir(P/'_bmad/custom'),os.symlink(self.base/'elsewhere',P/'_bmad/custom')),'is a symlink')):
+            P=self.seven(name.replace(' ','-'));(P/'_bmad/custom').mkdir();make(P);self.refused(P,say)
+        self.assertEqual(outside.read_text(),'[workflow]\n');self.assertEqual(sorted(os.listdir(self.base/'elsewhere')),['bmad','team.toml'])
+        self.assertFalse(os.path.lexists(self.base/'elsewhere/bmad/custom'))
+    def test_a_resolver_that_misbehaves_and_a_write_that_fails_leave_the_project_as_it_was(self):
+        for name,script,say in (('exits','import sys\nsys.stderr.write("boom\\n")\nraise SystemExit(4)\n',"BMAD's resolver gave no result (exit 4: boom)"),
+                                ('garbage','print("not json")\n',"BMAD's resolver gave no result (exit 0)"),
+                                ('wrong shape','import json\nprint(json.dumps({"ok": True, "checked_files": []}))\n',"BMAD's resolver gave no workflow settings"),
+                                ('slow','import time\ntime.sleep(30)\n',"BMAD's resolver did not finish in 1 seconds")):
+            P=self.seven(name);self.team(P,'bmad-code-review','[workflow]\non_complete = "x"\n');(P/'_bmad/scripts/resolve_customization.py').write_text(script)
+            with mock.patch.object(m,'RESOLVER_SECONDS',1): said=self.refused(P,say,str(P/'_bmad/custom/bmad-code-review.toml'))
+            self.assertFalse(os.path.lexists(P/'_bmad/custom/bmad-build-auto.toml'))
+        P=self.seven('second-write-fails');real=os.replace
+        def replace(a,b,*k,**kw):
+            if str(b).endswith('bmad-code-review.toml'): raise OSError(28,'No space left on device',str(b))
+            return real(a,b,*k,**kw)
+        before=_snapshot(P);w=m.Writer()
+        with mock.patch.object(m.os,'replace',replace),self.assertRaises(OSError),contextlib.redirect_stdout(io.StringIO()): m.init(P,w)
+        self.assertEqual(_snapshot(P),before);self.assertEqual(w.changes,[]);self.assertFalse(os.path.lexists(P/'_bmad/custom'))    # the folder it made is gone too
+        self.assertFalse(os.path.lexists(m.ROOT/'backups'))
+        for fail_at in (1,2):                                                        # the record itself: the backup copy of each file in turn
+            P=self.seven(f'record-fails-{fail_at}')
+            for skill in self.SKILLS: self.team(P,skill,'[workflow]\non_complete = "x"\n')
+            before=_snapshot(P);w=m.Writer();real_write=Path.write_bytes;seen=[]
+            def write_bytes(path,data):
+                if str(path).startswith(str(m.ROOT/'backups')):
+                    seen.append(path)
+                    if len(seen)==fail_at: raise OSError(28,'No space left on device',str(path))
+                return real_write(path,data)
+            with mock.patch.object(Path,'write_bytes',write_bytes),self.assertRaises(OSError),contextlib.redirect_stdout(io.StringIO()): m.init(P,w)
+            self.assertEqual(_snapshot(P),before);self.assertEqual(w.changes,[])
+            self.assertEqual([p for p in (m.ROOT/'backups').rglob('*') if p.is_file()],[])   # no copy of a file that was not changed in the end
+            shutil.rmtree(m.ROOT/'backups')
+        P=self.seven('own-temporary');self.team(P,'bmad-build-auto','[workflow]\nreview = "none"\n')
+        theirs=P/'_bmad/custom/bmad-build-auto.toml.agentic-flow-new';theirs.write_text('not ours')   # a name an earlier version would have taken
+        self.refused(P,"workflow.review is 'none'");self.assertEqual(theirs.read_text(),'not ours')
+        P=self.seven('interrupted')
+        def interrupt(*a,**k): raise KeyboardInterrupt()
+        before=_snapshot(P)
+        with mock.patch.object(m,'bmad7_effective',interrupt),self.assertRaises(KeyboardInterrupt),contextlib.redirect_stdout(io.StringIO()): m.init(P,m.Writer())
+        self.assertEqual(_snapshot(P),before)
+    def test_customize_alone_does_one_skill_with_the_same_check(self):
+        P=self.seven();w=m.Writer();m.customize(P,'bmad-code-review',w)
+        self.assertEqual(sorted(os.listdir(P/'_bmad/custom')),['bmad-code-review.toml']);self.effective(P,'bmad-code-review')
+        self.team(P,'bmad-build-auto','[workflow]\nreview = "none"\n')
+        self.refused(P,"bmad-build-auto: workflow.review is 'none'",call=lambda w:m.customize(P,'bmad-build-auto',w))
+    def test_documents_describe_the_review_in_bmad_7(self):
+        flat=lambda path:' '.join(path.read_text().split())
+        for text in (flat(SOURCE/'README.md'),flat(SOURCE.parent/'README.md')):
+            for word in ("BMAD's resolver",'agentic-flow:review:start','never edit'): self.assertIn(word,text)
+        self.assertIn('\n150. ',(SOURCE.parent/'DECISIONS-2026-12-16.md').read_text())
+        self.assertIn('workflow/tests/fixtures/bmad7',(SOURCE.parent/'THIRD_PARTY_NOTICES.md').read_text());self.assertIn('466d3822ba28eeff215d08a52500b2aa4df06cf3',(self.F/'NOTICE.md').read_text())
+
+
 if __name__=='__main__':unittest.main()
