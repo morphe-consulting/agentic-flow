@@ -117,8 +117,7 @@ removed; the one thing set-up may add there is a relative link in `.agents/skill
 `../../.claude/skills/<name>`) for a real `.claude/skills` skill whose name is free, so Codex sees it. In
 such a repository set-up no longer repoints workflow links after the workflow's checkout moves: one
 that went through `~/.local/share/agentic-flow` keeps working, one that pointed straight at the old
-folder dangles until it is removed (`skills check` names them; the planned `skills own` command will
-remove them). Set-up links no skills where a skill folder (`.claude`, `.claude/skills`, `.agents`,
+folder dangles until it is removed (`skills check` names them; `skills own` removes them). Set-up links no skills where a skill folder (`.claude`, `.claude/skills`, `.agents`,
 `.agents/skills`) is a symlink or is blocked by a file, and says so. It reports the repository's BMAD
 version, proposes a fast-test command for `.agentic/fast-test`, and records the project on this
 machine. It commits nothing: review what it left and open a pull request.
@@ -161,6 +160,7 @@ bot needs and how to add them.
 | `agentic-flow loop <project> --dev claude\|codex` | Add the automated build loop to a repository |
 | `agentic-flow globals` | Set this machine up: session hooks, skills, Codex settings, the commands themselves |
 | `agentic-flow skills check <project>` | Say whether a project carries its own skills and has them committed, so worktrees and clones get them. Changes nothing. exit 0: complete and committed; exit 1: not yet, with the reasons; exit 3: the folder cannot be judged |
+| `agentic-flow skills own <project> [--dry-run] [--drop-workflow-links]` | In a project that has its own BMAD skills: give each skill a relative link in the other client's folder, and remove the workflow's links. Then `git add`, commit, and `skills check`. `--dry-run` shows the plan and writes nothing; `--drop-workflow-links` is needed before links to workflow BMAD skills the project lacks are removed. exit 0: done; exit 1: something is left, held or failed; exit 3: refused |
 | `agentic-flow test-tier show\|run\|init\|check\|report\|pr` | Decide how much testing a change needs (`show`), run it (`run`, meant for a pre-push hook), or set a repository up for it (`init`) |
 | `agentic-flow qa <output.json> <prompt>` | An independent review in a new read-only session; `qa-file` takes the prompt from a file |
 | `agentic-flow worktree-cleanup` | Show merged working copies that can be removed; `--apply` removes them. Only repositories in your own cleanup list are touched |

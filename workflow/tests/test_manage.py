@@ -457,7 +457,7 @@ def _snapshot(top):
         for name in os.listdir(folder):
             path=os.path.join(folder,name);rel=os.path.relpath(path,top);st=os.lstat(path)
             if stat.S_ISLNK(st.st_mode): out[rel]=('link',os.readlink(path))
-            elif stat.S_ISDIR(st.st_mode): out[rel]=('dir',);stack.append(path)
+            elif stat.S_ISDIR(st.st_mode): out[rel]=('dir',stat.S_IMODE(st.st_mode));stack.append(path)
             elif stat.S_ISREG(st.st_mode):
                 with open(path,'rb') as handle: out[rel]=('file',stat.S_IMODE(st.st_mode),hashlib.sha256(handle.read()).hexdigest())
             else: out[rel]=('special',)
@@ -1155,6 +1155,334 @@ class SkillsDocuments(unittest.TestCase):
         self.assertIn('the one thing set-up may add there is a relative link in `.agents/skills`',flat(SOURCE.parent/'README.md'))
         self.assertIn('adds no workflow skill to a project that has its own BMAD skills',flat(SOURCE/'README.md'))
         self.assertIn('\n145. ',(SOURCE.parent/'DECISIONS-2026-12-16.md').read_text())
+
+
+# ---- Story 0d2a: `skills own` pairs a project's own skills and removes the workflow's links ----
+class SkillsOwn(SkillsCase):
+    C='.claude/skills';A='.agents/skills'
+    def exos(self,project=None,agents=True):
+        # Like ExecutableOS: real skills under .claude/skills; the other folder linked to the workflow or by absolute path.
+        P=project or self.project
+        for name in ('bmad-a','bmad-b','deploy'): self.real(self.C,name,P)
+        for name in ('agentic-flow','executable-workflow'): self.link(self.C,name,str(m.ROOT/'skills'/name),P)
+        if agents:
+            for name in ('bmad-a','bmad-b','agentic-flow','executable-workflow'): self.link(self.A,name,str(m.ROOT/'skills'/name),P)
+            self.link(self.A,'deploy',str(P/self.C/'deploy'),P)            # what init makes for a project's own skill
+        (P/'_bmad').mkdir(exist_ok=True);(P/'_bmad/config.toml').write_text('[core]\n')
+        return P
+    def difference(self,before,after):
+        # Every path whose kind, mode, link text or bytes differ, with both states.
+        return {rel:(before.get(rel),after.get(rel)) for rel in sorted(set(before)|set(after)) if before.get(rel)!=after.get(rel)}
+    def recorded(self,changes,project):
+        # A manifest as the difference it claims: path -> (link text before, link text after).
+        out={}
+        for c in changes:
+            self.assertEqual(set(c)-{'path','existed','symlink','link','removed'},set(),c)
+            self.assertNotIn(c['path'],out);self.assertEqual(c['existed'],'symlink' in c);self.assertEqual(c.get('removed',False),'link' not in c)
+            out[os.path.relpath(c['path'],project)]=(c.get('symlink'),c.get('link'))
+        return out
+    def std(self,project=None,agents=True,**other):
+        # What a run changes in the exos fixture: path -> (link text before, after). other: paths to set, or None to drop.
+        P=project or self.project
+        out={f'{self.C}/{n}':(str(m.ROOT/'skills'/n),None) for n in ('agentic-flow','executable-workflow')}
+        if agents:
+            out.update({f'{self.A}/{n}':(str(m.ROOT/'skills'/n),None) for n in ('agentic-flow','executable-workflow')})
+            out.update({f'{self.A}/{n}':(str(m.ROOT/'skills'/n),self.PAIRED[n]) for n in ('bmad-a','bmad-b')})
+            out[f'{self.A}/deploy']=(str(P/self.C/'deploy'),self.PAIRED['deploy'])
+        else: out.update({f'{self.A}/{n}':(None,self.PAIRED[n]) for n in self.PAIRED})
+        for rel,value in other.items():
+            if value is None: del out[rel]
+            else: out[rel]=value
+        return out
+    def own(self,*flags,project=None,expect=None,given=None,writes=None,changes=None,record=True):
+        # Runs the command with the whole project, the sentinel outside it and the record folder compared before and
+        # after. A run that must not write must leave the project exactly as it was, folders included. A run that
+        # writes must be given `changes`, the whole difference the test expects (path -> link text before, after):
+        # only top-level links of the two skill folders may differ, and the two folders may be created.
+        P=Path(project or self.project);sentinel=self.base/'elsewhere';sentinel.mkdir(exist_ok=True);(sentinel/'keep').write_text('k')
+        before=_snapshot(P);outside=_snapshot(sentinel);records=len(self.manifests());store=_snapshot(m.ROOT/'backups')
+        out=io.StringIO()
+        with contextlib.redirect_stdout(out): code=m.skills_own(given or P,dry_run='--dry-run' in flags,drop='--drop-workflow-links' in flags)
+        self.output=out.getvalue();after=_snapshot(P)
+        self.changed={}
+        for rel,(was,now) in self.difference(before,after).items():
+            parts=Path(rel).parts
+            if was is None and now==('dir',0o755) and rel in ('.agents','.agents/skills','.claude','.claude/skills'): continue
+            self.assertTrue(len(parts)==3 and '/'.join(parts[:2]) in m.SKILL_FOLDERS,(rel,was,now,self.output))
+            for state in (was,now): self.assertTrue(state is None or state[0]=='link',(rel,was,now,self.output))
+            self.changed[rel]=(was and was[1],now and now[1])
+        self.assertEqual(outside,_snapshot(sentinel))
+        new=self.manifests()[records:]
+        if writes is None: writes='--dry-run' not in flags
+        if not writes: self.assertEqual((self.difference(before,after),new),({},[]),self.output)   # not even a folder
+        else: self.assertEqual(self.changed,changes,self.output)                                # all of it, exactly
+        # The record is exactly what changed on disk: nothing unrecorded, nothing recorded that did not happen.
+        if record: self.assertEqual(self.recorded([c for manifest in new for c in manifest],P),self.changed,self.output)
+        self.assertLessEqual(len(new),1)
+        added=self.difference(store,_snapshot(m.ROOT/'backups'))     # in the record folder: this run's folder and manifest, or nothing
+        self.assertEqual(len(added),2 if new else 0,added)
+        if expect is not None: self.assertEqual(code,expect,self.output)
+        return code
+    def links(self,project=None):
+        P=project or self.project
+        return {f:{p.name:os.readlink(p) for p in sorted((P/f).iterdir()) if p.is_symlink()} if (P/f).is_dir() else {} for f in m.SKILL_FOLDERS}
+    def manifests(self):
+        if (m.ROOT/'backups').is_symlink() or not (m.ROOT/'backups').is_dir(): return []
+        return [json.loads(p.read_text()) for p in sorted((m.ROOT/'backups').glob('*/manifest.json'))]
+    PAIRED={n:f'../../.claude/skills/{n}' for n in ('bmad-a','bmad-b','deploy')}
+
+    def test_executableos_like_project_is_paired_and_the_workflows_links_removed(self):
+        P=self.exos();was={n:os.readlink(P/self.A/n) for n in ('bmad-a','bmad-b','deploy')}
+        expected={f'{f}/{n}':(str(m.ROOT/'skills'/n),None) for f in m.SKILL_FOLDERS for n in ('agentic-flow','executable-workflow')}
+        expected.update({f'{self.A}/{n}':(was[n],self.PAIRED[n]) for n in was})
+        self.assertEqual(expected,self.std())
+        self.own(expect=0,changes=expected)
+        self.assertEqual(self.links(),{self.C:{},self.A:self.PAIRED})
+        self.assertEqual(self.recorded(self.manifests()[0],P),expected)
+        self.assertIn('Next: git -C',self.output);self.assertIn(f'add {self.C} {self.A} _bmad',self.output)
+        self.assertIn('paired: bmad-a, bmad-b, deploy',self.output)
+        self.own(expect=0,writes=False);self.assertIn('nothing to change',self.output);self.assertEqual(len(self.manifests()),1)   # the second run
+        kinds=m.classify_skills(P)
+        for folder in m.SKILL_FOLDERS:
+            self.assertEqual(kinds[folder]['entries']['installer-link']+kinds[folder]['entries']['in-project-absolute-link'],[])
+    def test_other_folder_missing_altogether(self):
+        P=self.exos(agents=False);self.assertFalse((P/'.agents').exists())
+        self.own('--dry-run',expect=0);self.assertFalse(os.path.lexists(P/'.agents'))
+        self.own(expect=0,changes=self.std(agents=False));self.assertEqual(self.links(),{self.C:{},self.A:self.PAIRED})
+        self.assertIn('create (3)',self.output)
+    def test_real_skills_in_agents_get_their_pair_in_claude(self):
+        P=self.project;self.real(self.A,'bmad-a');self.real(self.A,'tool');self.link(self.C,'bmad-a',str(m.ROOT/'skills/bmad-a'))
+        self.own(expect=0,changes={f'{self.C}/bmad-a':(str(m.ROOT/'skills/bmad-a'),'../../.agents/skills/bmad-a'),f'{self.C}/tool':(None,'../../.agents/skills/tool')})
+        self.assertEqual(self.links()[self.C],{'bmad-a':'../../.agents/skills/bmad-a','tool':'../../.agents/skills/tool'})
+        self.assertIn(f'add {self.C} {self.A}, commit',self.output)                              # no _bmad here, so it is not named
+    def test_bmad_7_layout_needs_nothing_and_leaves_no_backup(self):
+        self.healthy(repo=False);before=self.links()
+        self.own(expect=0,writes=False);self.assertEqual(self.links(),before);self.assertEqual(self.manifests(),[])
+        self.assertFalse(os.path.lexists(m.ROOT/'backups'));self.assertIn('nothing to change',self.output)
+    def test_a_project_without_its_own_bmad_skills_is_left_as_it_is(self):
+        P=self.project;self.real(self.C,'deploy');self.link(self.A,'deploy',str(P/self.C/'deploy'))
+        for folder in m.SKILL_FOLDERS: self.link(folder,'bmad-a',str(m.ROOT/'skills/bmad-a'))
+        before=self.links()
+        for flags in ((),('--drop-workflow-links',),('--dry-run',)):
+            self.own(*flags,expect=1,writes=False);self.assertEqual(self.links(),before)
+            self.assertIn('has no BMAD skills of its own',self.output);self.assertIn('not available yet',self.output)
+        self.assertEqual(self.manifests(),[])
+    def test_workflow_bmad_links_hold_everything_until_the_flag(self):
+        P=self.exos();self.real(self.C,'bmad-mine');shutil.rmtree(P/self.C/'bmad-b');os.remove(P/self.A/'bmad-b')
+        for folder in m.SKILL_FOLDERS: self.link(folder,'bmad-b',str(m.ROOT/'skills/bmad-b'))     # the workflow's, not the project's
+        before=self.links()
+        self.own(expect=1,writes=False);self.assertEqual(self.links(),before);self.assertEqual(self.manifests(),[])
+        self.assertIn('held (2)',self.output);self.assertIn('--drop-workflow-links',self.output);self.assertNotIn('Next:',self.output)
+        for word in ('replace (','remove (','create ('): self.assertNotIn(word,self.output)      # the plan shows only what is held
+        self.own('--dry-run',expect=1);self.assertEqual(self.links(),before)
+        gone=(str(m.ROOT/'skills/bmad-b'),None)
+        self.own('--drop-workflow-links',expect=0,changes=self.std(**{f'{self.A}/bmad-b':gone,f'{self.C}/bmad-b':gone,f'{self.A}/bmad-mine':(None,'../../.claude/skills/bmad-mine')}))
+        self.assertEqual(self.links(),{self.C:{},self.A:{n:f'../../.claude/skills/{n}' for n in ('bmad-a','bmad-mine','deploy')}})
+    def test_other_installer_links_are_removed_whatever_their_name(self):
+        P=self.exos();self.link(self.C,'old-tool',str(m.ROOT/'skills/gone'));self.link(self.A,'old-tool',str(m.ROOT/'skills/gone'))
+        gone=(str(m.ROOT/'skills/gone'),None)
+        self.own(expect=0,changes=self.std(**{f'{self.C}/old-tool':gone,f'{self.A}/old-tool':gone}));self.assertEqual(self.links(),{self.C:{},self.A:self.PAIRED})
+    def test_blocked_names_obstructions_and_foreign_links_are_reported_and_kept(self):
+        P=self.exos();(self.base/'elsewhere').mkdir();(self.base/'elsewhere/keep').write_text('k')
+        os.remove(P/self.A/'bmad-a');(P/self.A/'bmad-a').write_text('mine')                 # occupied
+        self.real(self.C,'bmad-x.pyc');(P/self.A/'bmad-x.pyc').write_text('cache')          # a cache-named file: not occupied, yet there
+        os.remove(P/self.A/'bmad-b');self.link(self.A,'bmad-b',str(self.base/'elsewhere'))  # an obstruction opposite a real skill
+        self.link(self.C,'foreign',str(self.base/'elsewhere'))
+        self.own('--dry-run',expect=1);self.own(expect=1,changes=self.std(**{f'{self.A}/bmad-a':None,f'{self.A}/bmad-b':None}))
+        self.assertEqual(self.links(),{self.C:{'foreign':str(self.base/'elsewhere')},self.A:{'bmad-b':str(self.base/'elsewhere'),'deploy':'../../.claude/skills/deploy'}})
+        self.assertEqual((P/self.A/'bmad-a').read_text(),'mine');self.assertEqual((P/self.A/'bmad-x.pyc').read_text(),'cache')
+        self.assertIn('blocked (2):',self.output);self.assertIn('\n    .agents/skills/bmad-a (something of that name is in the way)\n',self.output)
+        self.own(expect=1,writes=False);self.assertEqual(len(self.manifests()),1)            # again: same exit, nothing more written
+    def test_an_absolute_link_to_elsewhere_in_the_project_is_an_obstruction_and_stays(self):
+        P=self.exos();(P/'tools/x').mkdir(parents=True);(P/'tools/x/SKILL.md').write_text('x');self.link(self.C,'x',str(P/'tools/x'))
+        self.own('--dry-run',expect=1)
+        self.own(expect=1,changes=self.std());self.assertEqual(self.links()[self.C],{'x':str(P/'tools/x')});self.assertIn('Left for you: obstruction',self.output)
+    def test_the_plan_names_every_entry_however_many(self):
+        P=self.exos();names=[f'tool-{i:02d}' for i in range(12)]
+        for name in names: self.real(self.C,name);self.link(self.A,name,str(P/self.C/name));self.link(self.A,f'old-{name}',str(m.ROOT/'skills/gone'))
+        expected=self.std()
+        for name in names: expected[f'{self.A}/{name}']=(str(P/self.C/name),f'../../.claude/skills/{name}');expected[f'{self.A}/old-{name}']=(str(m.ROOT/'skills/gone'),None)
+        for flags in (('--dry-run',),()):
+            self.own(*flags,expect=0,changes=expected)
+            for name in names:
+                self.assertIn(f'\n    {self.A}/{name} (was {P}/{self.C}/{name})\n',self.output)
+                self.assertIn(f'\n    {self.A}/old-{name} (was {m.ROOT}/skills/gone)\n',self.output)
+            self.assertNotIn('...',self.output.split('Skills in')[0])
+        self.assertEqual(len(expected),3+12+12+4)
+    def test_held_links_are_all_named(self):
+        P=self.exos();names=[f'bmad-w{i:02d}' for i in range(12)]
+        for name in names: self.link(self.A,name,str(m.ROOT/'skills'/name))
+        self.own(expect=1,writes=False);self.assertIn('held (12):',self.output)
+        for name in names: self.assertIn(f'\n    {self.A}/{name} (was {m.ROOT}/skills/{name})\n',self.output)
+    def test_flags_must_be_written_out_in_full(self):
+        P=self.exos();self.real(self.C,'bmad-mine');self.link(self.A,'bmad-w',str(m.ROOT/'skills/bmad-w'));before=_snapshot(P)
+        for short in ('--drop','--dro','--drop-workflow-link','--dry','--d'):
+            err=io.StringIO()
+            with mock.patch.object(sys,'argv',['manage.py','skills','own',short,str(P)]),contextlib.redirect_stderr(err),self.assertRaises(SystemExit) as stop: m.main()
+            self.assertEqual(stop.exception.code,2,short);self.assertEqual(_snapshot(P),before,short);self.assertEqual(self.manifests(),[])
+        out=io.StringIO()
+        with mock.patch.object(sys,'argv',['manage.py','skills','own','--dry-run','--drop-workflow-links',str(P)]),contextlib.redirect_stdout(out):
+            self.assertEqual(m.main(),0,out.getvalue())
+        self.assertIn('remove (',out.getvalue());self.assertEqual(_snapshot(P),before)
+    def test_project_given_through_a_symlinked_alias(self):
+        P=self.exos();alias=self.base/'alias';os.symlink(P,alias)
+        os.remove(P/self.A/'deploy');self.link(self.A,'deploy',str(alias/self.C/'deploy'))     # absolute, spelled through the alias
+        self.own('--dry-run',given=alias,expect=0);self.assertNotIn('would exit 1',self.output)
+        self.own(given=alias,expect=0,changes=self.std(**{f'{self.A}/deploy':(str(alias/self.C/'deploy'),'../../.claude/skills/deploy')}))
+        self.assertEqual(self.links(),{self.C:{},self.A:self.PAIRED})
+    def test_runs_that_must_not_write_create_no_folder(self):
+        # Each kind of run that writes nothing, in a project whose .agents folder does not exist: it still does not.
+        P=self.exos(agents=False);self.git('init','-q')
+        self.own('--dry-run',expect=0)
+        self.git('config','core.symlinks','false');self.own(expect=3,writes=False);self.git('config','core.symlinks','true')
+        self.link(self.C,'bmad-w',str(m.ROOT/'skills/bmad-w'));self.own(expect=1,writes=False);self.assertIn('held (1):',self.output)
+        Q=self.base/'plain';Q.mkdir();self.real(self.C,'deploy',Q);self.own(project=Q,expect=1,writes=False);self.own('--drop-workflow-links',project=Q,expect=1,writes=False)
+        for project in (P,Q): self.assertFalse(os.path.lexists(project/'.agents'))
+        self.assertFalse(os.path.lexists(m.ROOT/'backups'))
+    def test_a_special_file_directly_in_a_skill_folder_gives_exit_1(self):
+        P=self.exos();self.git('init','-q');self.git('add','_bmad',self.C);self.git('commit','-q','-m','c');os.mkfifo(P/self.A/'pipe')
+        self.own('--dry-run',expect=1);self.assertIn('would exit 1: blocked',self.output);self.assertIn(f'{self.A}/pipe (not a file, folder or link)',self.output)
+        self.own(expect=1,changes=self.std());self.assertIn('Left for you: blocked',self.output)
+    def test_no_link_is_touched_unless_the_record_can_be_made(self):
+        import datetime as real
+        P=self.exos();(self.base/'elsewhere').mkdir();stamp='20260101-000000-000000'
+        class Fixed:
+            class datetime:
+                now=staticmethod(lambda:real.datetime(2026,1,1))
+        def refused():
+            with mock.patch.object(m,'datetime',Fixed): self.own(expect=3,writes=False)
+            self.assertIn('could not be recorded',self.output);self.assertIn('nothing was changed',self.output)
+        (m.ROOT/'backups').mkdir()
+        os.symlink(self.base/'elsewhere',m.ROOT/'backups'/stamp);refused();os.remove(m.ROOT/'backups'/stamp)       # this run's folder is a link
+        (self.base/'held').mkdir();(self.base/'held/manifest.json').write_text('[]\n')
+        os.rename(self.base/'held',m.ROOT/'backups'/stamp);refused()                                               # or is already there
+        self.assertEqual((m.ROOT/'backups'/stamp/'manifest.json').read_text(),'[]\n');shutil.rmtree(m.ROOT/'backups')
+        real_mkdir=os.mkdir
+        def denied(path,*a,**kw):
+            if str(path).startswith(str(m.ROOT/'backups')+os.sep): raise PermissionError(13,'Permission denied',str(path))
+            return real_mkdir(path,*a,**kw)
+        with mock.patch.object(m.os,'mkdir',denied): self.own(expect=3,writes=False)                               # or cannot be made
+        self.assertIn('Permission denied',self.output)
+        real_open=os.open
+        def no_manifest(path,*a,**kw):
+            if str(path).endswith('manifest.json'): raise OSError(28,'No space left on device',str(path))
+            return real_open(path,*a,**kw)
+        with mock.patch.object(m.os,'open',no_manifest): self.own(expect=3,writes=False)                           # or its manifest cannot
+        self.assertIn('No space left',self.output);self.assertEqual(os.listdir(m.ROOT/'backups'),[])
+        self.assertEqual(self.links(),{self.C:{n:str(m.ROOT/'skills'/n) for n in ('agentic-flow','executable-workflow')},
+                                       self.A:dict({n:str(m.ROOT/'skills'/n) for n in ('agentic-flow','executable-workflow','bmad-a','bmad-b')},deploy=str(P/self.C/'deploy'))})
+    def test_the_record_is_kept_current_and_printed_if_it_cannot_be_written(self):
+        P=self.exos();real_write=os.write;seen=[]
+        def write(fd,data):
+            seen.append(json.loads(bytes(data)) if bytes(data).lstrip().startswith(b'[') else None)
+            if len(seen)>3: raise OSError(28,'No space left on device')
+            return real_write(fd,data)
+        first=[item['path'] for item in m.plan_own(P)['remove']][:3]                  # the third change is made, and then cannot be recorded
+        expected={rel:(str(m.ROOT/'skills'/Path(rel).name),None) for rel in first}
+        with mock.patch.object(m.os,'write',write): self.own(expect=1,changes=expected,record=False)
+        self.assertEqual([len(s) for s in seen[:3]],[0,1,2])                          # opened empty, then rewritten after each change
+        self.assertIn('The record could not be written (No space left on device). The changes made were:',self.output)
+        printed=json.loads(self.output.split('The changes made were:\n')[1].split('\n  A step failed')[0])
+        self.assertEqual(self.recorded(printed,P),expected)                           # what was printed is the whole difference
+        self.assertEqual(len(self.manifests()[0]),2)                                  # the file holds what it held before the failure
+    def test_a_lone_blocked_name_gives_exit_1(self):
+        P=self.exos();os.remove(P/self.A/'bmad-a');(P/self.A/'bmad-a').write_text('mine')
+        self.own('--dry-run',expect=1);self.assertIn('would exit 1: blocked',self.output)
+        self.own(expect=1,changes=self.std(**{f'{self.A}/bmad-a':None}));self.assertIn('Left for you: unpaired',self.output)
+    def test_a_lone_obstruction_gives_exit_1(self):
+        P=self.exos();(self.base/'elsewhere').mkdir();self.link(self.A,'foreign',str(self.base/'elsewhere'))
+        self.own('--dry-run',expect=1);self.own(expect=1,changes=self.std());self.assertIn('Left for you: obstruction',self.output)
+    def test_each_thing_own_cannot_fix_gives_exit_1(self):
+        cases={'nested-outside-link':lambda P:os.symlink('/etc/hosts',P/self.C/'bmad-a/out'),
+               'nested-repository':lambda P:(P/self.C/'bmad-a/.git').mkdir(),
+               'differs':lambda P:(os.remove(P/self.A/'bmad-b'),self.real(self.A,'bmad-b',P,text='other\n')),
+               'inspection-failed':lambda P:os.mkfifo(P/self.C/'bmad-a/pipe')}
+        for reason,spoil in cases.items():
+            P=self.base/('p-'+reason);P.mkdir();self.exos(P);spoil(P)
+            self.own('--dry-run',project=P,expect=1);self.assertIn(f'would exit 1: {reason}',self.output)
+            self.own(project=P,expect=1,changes=self.std(P,**({f'{self.A}/bmad-b':None} if reason=='differs' else {})))
+            self.assertIn(f'Left for you: {reason}',self.output)
+            self.own('--dry-run',project=P,expect=1);self.assertIn(reason,self.output)
+    def test_dry_run_prints_the_same_plan_and_writes_nothing(self):
+        P=self.exos();whole=_snapshot(P)
+        self.own('--dry-run',expect=0);plan=self.output.split('  dry run')[0]
+        self.assertEqual(_snapshot(P),whole);self.assertEqual(self.manifests(),[]);self.assertFalse(os.path.lexists(m.ROOT/'backups'))
+        self.assertIn('replace (3):',plan);self.assertIn('remove (4):',plan);self.assertIn(f'\n    .agents/skills/bmad-a (was {m.ROOT}/skills/bmad-a)\n',plan)
+        self.own(expect=0,changes=self.std());self.assertTrue(self.output.startswith(plan))
+    def test_refusals_change_nothing(self):
+        P=self.exos();before=_snapshot(P)
+        def refused(*flags,project=P,say=''):
+            self.own(*flags,project=project,expect=3,writes=False);self.assertIn('skills own refused',self.output);self.assertIn(say,self.output)
+            self.assertEqual(len(self.output.strip().splitlines()),1)
+        (P/m.OWN_MARKER).write_text('[]');refused(say='interrupted copy');refused('--dry-run');os.remove(P/m.OWN_MARKER)
+        self.git('init','-q');self.git('config','core.symlinks','false');refused(say='core.symlinks')
+        self.git('config','core.symlinks','true');real_scan=os.scandir
+        def scan(path):
+            if str(path).endswith('.agents/skills'): raise PermissionError(13,'Permission denied')
+            return real_scan(path)
+        with mock.patch.object(m.os,'scandir',scan): refused(say='could not be read')
+        shutil.rmtree(P/'.git');self.assertEqual(_snapshot(P),before)
+        (self.base/'elsewhere').mkdir(exist_ok=True)
+        for block in (lambda:os.symlink(P/self.C/'bmad-a',m.ROOT/'backups'),lambda:(m.ROOT/'backups').write_text('x')):
+            block();refused(say='could not be recorded');refused('--dry-run');os.remove(m.ROOT/'backups')   # a redirected record folder
+        self.assertEqual(_snapshot(P),before)
+        refused(project=self.base/'missing',say='is not a folder');refused(project=m.HOME,say='home folder')
+        blocked=self.base/'blocked';(blocked/'.claude').mkdir(parents=True);os.symlink(self.base,blocked/'.claude/skills')
+        refused(project=blocked,say='.claude/skills')
+        self.assertEqual(self.manifests(),[]);self.assertFalse(os.path.lexists(m.ROOT/'backups'))
+    def test_a_failed_step_is_recorded_as_what_happened_and_a_second_run_finishes(self):
+        P=self.exos();real_symlink=os.symlink;was=os.readlink(P/self.A/'bmad-b')
+        def fail(text,path,**kw):
+            # as the system raises it: the first name is the link's text, the second the link that could not be made
+            if str(path).endswith('.agents/skills/bmad-b'): raise OSError(28,'No space left on device',str(text),None,str(path))
+            return real_symlink(text,path,**kw)
+        gone={f'{f}/{n}':(str(m.ROOT/'skills'/n),None) for f in m.SKILL_FOLDERS for n in ('agentic-flow','executable-workflow')}
+        expected=dict(gone,**{f'{self.A}/bmad-a':(str(m.ROOT/'skills/bmad-a'),'../../.claude/skills/bmad-a'),   # what came before it stays done
+                              f'{self.A}/bmad-b':(was,None)})                                                  # a removal, as it is on disk
+        with mock.patch.object(m.os,'symlink',fail): self.own(expect=1,changes=expected)    # deploy, which came after, was not attempted
+        self.assertIn('A step failed (replace .agents/skills/bmad-b: No space left on device)',self.output);self.assertNotIn('Next:',self.output)
+        self.assertFalse(os.path.lexists(P/self.A/'bmad-b'))                        # removed, and the new link could not be made
+        self.assertEqual(self.recorded(self.manifests()[0],P),expected)             # the record: all of it and no more
+        self.assertEqual(self.manifests()[0][-1],{'path':str(P/self.A/'bmad-b'),'existed':True,'symlink':was,'removed':True})
+        self.own(expect=0,changes={f'{self.A}/bmad-b':(None,'../../.claude/skills/bmad-b'),
+                                   f'{self.A}/deploy':(str(P/self.C/'deploy'),'../../.claude/skills/deploy')})
+        self.assertEqual(self.links(),{self.C:{},self.A:self.PAIRED})
+    def test_committed_result_works_in_a_worktree_and_a_clone_without_the_workflow(self):
+        P=self.exos();self.git('init','-q')
+        self.git('add','_bmad',*[f'{self.C}/{n}' for n in ('bmad-a','bmad-b','deploy')]);self.git('commit','-q','-m','the project as it was')
+        self.own(expect=0,changes=self.std())
+        self.git('add',self.C,self.A);self.git('commit','-q','-m','own its skills')
+        self.check(expect=[])
+        tree=self.base/'tree';clone=self.base/'clone'
+        self.git('worktree','add','-q',str(tree),'-b','side');self.git('clone','-q',str(P),str(clone),cwd=self.base)
+        second=self.base/'wf-second';os.rename(m.ROOT,second);m.ROOT=second            # the first workflow folder is gone
+        for where,admin in ((tree,[P/'.git']),(clone,[clone/'.git'])):
+            for name in ('bmad-a','bmad-b','deploy'):
+                for folder in m.SKILL_FOLDERS:
+                    self.assertTrue((where/folder/name/'SKILL.md').is_file(),(where,folder,name))
+                self.assertTrue(os.access(where/self.A/name/'scripts/run.sh',os.X_OK))
+            modes=self.git('ls-files','-s',cwd=where).stdout.splitlines()
+            for line in (l for l in modes if l.startswith('120000')):
+                self.assertFalse(os.readlink(where/line.split('\t')[1]).startswith('/'),line)
+            self.check(where,admin=admin,expect=[])
+    def test_through_both_commands(self):
+        P=self.exos();self.git('init','-q')
+        for folder,name in [(f,n) for f in m.SKILL_FOLDERS for n in ('agentic-flow','executable-workflow','bmad-a','bmad-b')]:
+            if (P/folder/name).is_symlink():       # the child process runs the real workflow folder, so the links point there
+                os.remove(P/folder/name);os.symlink(SOURCE/'skills'/name,P/folder/name)
+        for launch in ((str(SOURCE/'manage.py'),),(str(SOURCE.parent/'setup/afp.py'),'workflow'),(str(SOURCE.parent/'setup/afp.py'),'workflow','--')):
+            run=self.command(*launch,'skills','own','--dry-run',str(self.project));self.assertEqual(run.returncode,0,run.stdout+run.stderr)
+            self.assertIn('dry run: nothing was written',run.stdout)
+            refused=self.command(*launch,'skills','own',str(self.base/'missing'));self.assertEqual(refused.returncode,3,refused.stdout)
+        empty=self.base/'empty';empty.mkdir()
+        run=self.command(str(SOURCE.parent/'setup/afp.py'),'workflow','skills','own',str(empty),project=empty);self.assertEqual(run.returncode,1)
+        self.assertIn('skills own PROJECT',subprocess.run([sys.executable,str(SOURCE.parent/'setup/afp.py'),'workflow'],capture_output=True,text=True,env=self.child_env()).stdout)
+    def test_documents_describe_the_command(self):
+        flat=lambda path:' '.join(path.read_text().split())
+        for text in (flat(SOURCE/'README.md'),flat(SOURCE.parent/'README.md')):
+            self.assertIn('skills own',text);self.assertIn('--dry-run',text);self.assertIn('--drop-workflow-links',text)
+            self.assertNotIn('planned `skills own`',text)
+        self.assertIn('\n146. ',(SOURCE.parent/'DECISIONS-2026-12-16.md').read_text())
 
 
 if __name__=='__main__':unittest.main()

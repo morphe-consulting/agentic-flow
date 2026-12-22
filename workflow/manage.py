@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Idempotent, local-only Executable workflow provisioning, with file backups."""
+import contextlib
 import sys
 # test-tier runs from git hooks under whatever python3 is first on PATH, so it is dispatched
 # before the imports below, which need Python 3.11 and third-party packages.
@@ -107,6 +108,27 @@ class Writer:
         stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
         self.backup = ROOT / 'backups' / stamp
         self.changes = []
+        self.record = None
+    def reserve(self):
+        # For a command whose changes could not be rebuilt afterwards: the record is opened before the first
+        # change, in a folder made for this run alone, and rewritten after every change. Nothing existing is
+        # reused or followed: a folder or link of this run's name, or a manifest already there, is an error.
+        (ROOT/'backups').mkdir(exist_ok=True)
+        os.mkdir(self.backup)
+        try:
+            self.record = os.open(self.backup/'manifest.json', os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os, 'O_NOFOLLOW', 0), 0o644)
+            self.save()
+        except OSError:   # no record, so no run: leave nothing of this attempt behind
+            if self.record is not None: os.close(self.record); self.record = None
+            with contextlib.suppress(OSError): os.unlink(self.backup/'manifest.json')
+            with contextlib.suppress(OSError): os.rmdir(self.backup)
+            raise
+    def save(self):
+        if self.record is None: return
+        data = (json.dumps(self.changes, indent=2)+'\n').encode()
+        os.lseek(self.record, 0, os.SEEK_SET)
+        while data: data = data[os.write(self.record, data):]
+        os.ftruncate(self.record, os.lseek(self.record, 0, os.SEEK_CUR)); os.fsync(self.record)
     def write(self, path, content):
         path = Path(path)
         data = content.encode() if isinstance(content, str) else content
@@ -140,7 +162,33 @@ class Writer:
         path.parent.mkdir(parents=True, exist_ok=True)
         os.symlink(text, path, target_is_directory=True)
         self.changes.append({'path':str(path),'existed':False,'link':text})
+    def create_link(self, path, text):
+        # A new link with exactly this text. Unlike link_text it fails when anything is already there.
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(text, path, target_is_directory=True)
+        self.changes.append({'path':str(path),'existed':False,'link':text}); self.save()
+    def remove_link(self, path):
+        path = Path(path); was = os.readlink(path)   # raises unless it is still a link
+        os.unlink(path)
+        entry = {'path':str(path),'existed':True,'symlink':was,'removed':True}
+        self.changes.append(entry); self.save()
+        return entry
+    def replace_link(self, path, text):
+        # Remove, then create: no sibling file that a crash could leave behind. If the second half fails
+        # the record stays what happened, a removal, and running the command again creates the link.
+        entry = self.remove_link(path)
+        os.symlink(text, path, target_is_directory=True)
+        del entry['removed']; entry['link'] = text; self.save()
     def finish(self):
+        if self.record is not None:   # reserved: the manifest is already there; bring it up to date and close it
+            try: self.save()
+            finally:
+                os.close(self.record); self.record = None
+                if not self.changes:   # a run that changed nothing leaves no record
+                    with contextlib.suppress(OSError): os.unlink(self.backup/'manifest.json')
+                    with contextlib.suppress(OSError): os.rmdir(self.backup)
+            return {'changes':len(self.changes), 'backup':str(self.backup) if self.changes else None}
         if self.changes:
             self.backup.mkdir(parents=True, exist_ok=True)
             (self.backup/'manifest.json').write_text(json.dumps(self.changes,indent=2)+'\n')
@@ -618,6 +666,125 @@ def skills_check(project):
     print_skills_report(report)
     return 1 if report['reasons'] else 0
 
+# ---- skills own (story 0d2a): pair a project's own skills, remove the workflow's links. No copying. ----
+OWN_PROBLEMS = ('obstruction', 'differs', 'nested-outside-link', 'nested-repository', 'inspection-failed')
+
+def _symlinks_off(project):
+    # True only when git says so for this work tree; a folder outside git, or git not answering, is not a refusal.
+    try: inside = _git(project, 'rev-parse', '--is-inside-work-tree')
+    except OSError: return False
+    if inside.returncode or inside.stdout.strip() != b'true': return False
+    value = _git(project, 'config', '--get', '--type=bool', 'core.symlinks')
+    return not value.returncode and value.stdout.strip() == b'false'
+
+def plan_own(project, drop=False):
+    # What `skills own` would do, from the classification alone. Nothing is written.
+    refused = skills_refusal(project)
+    if refused: return {'refused': refused}
+    base = Path(os.path.realpath(Path(project).expanduser()))
+    classified = classify_skills(project)
+    unread = [error for data in classified.values() for error in data['errors']]
+    if unread: return {'refused': f'{unread[0]}: the skill folders could not be read'}
+    if os.path.lexists(base/OWN_MARKER): return {'refused': f'{OWN_MARKER} exists: an interrupted copy has to be finished first'}
+    if _symlinks_off(base): return {'refused': 'git has core.symlinks set to false here, so links could not be committed'}
+    record = ROOT/'backups'   # where the changes are recorded: checked before any link is touched
+    if record.is_symlink() or (os.path.lexists(record) and not record.is_dir()):
+        return {'refused': f'{record} is a symlink or not a folder, so the changes could not be recorded there'}
+    plan = {'project': str(base), 'owns': project_owns_bmad(base, classified),
+            'create': [], 'replace': [], 'remove': [], 'blocked': [], 'held': []}
+    if not plan['owns']: return plan
+    names = sorted({name for folder in SKILL_FOLDERS for found in classified[folder]['entries'].values() for name in found})
+    for name in names:
+        kinds = [_kind_of(classified, folder, name) for folder in SKILL_FOLDERS]
+        if 'real' not in kinds:
+            # Nothing of the project's own under this name: an installer link here is the workflow's and goes.
+            for folder, kind in zip(SKILL_FOLDERS, kinds):
+                if kind != 'installer-link': continue
+                item = {'path': f'{folder}/{name}', 'was': os.readlink(base/folder/name)}
+                (plan['held'] if name.startswith('bmad-') and not drop else plan['remove']).append(item)
+            continue
+        if kinds == ['real', 'real']: continue
+        home = SKILL_FOLDERS[kinds.index('real')]; other = SKILL_FOLDERS[1-kinds.index('real')]
+        kind = kinds[1-kinds.index('real')]; path = f'{other}/{name}'; text = f'../../{home}/{name}'
+        if kind in ('installer-link', 'in-project-absolute-link'):
+            plan['replace'].append({'path': path, 'was': os.readlink(base/path), 'link': text})
+        elif kind is None:
+            # No entry there. The path must be empty: a plain file, even one the classifier leaves out, stays.
+            if os.path.lexists(base/path): plan['blocked'].append({'path': path, 'why': 'something of that name is in the way'})
+            else: plan['create'].append({'path': path, 'link': text})
+    for folder in SKILL_FOLDERS:   # a pipe, socket or device directly in a skill folder: the check cannot read it either
+        for item in (sorted(os.scandir(base/folder), key=lambda e: e.name) if (base/folder).is_dir() else []):
+            if not (item.is_symlink() or item.is_dir(follow_symlinks=False) or item.is_file(follow_symlinks=False)):
+                plan['blocked'].append({'path': f'{folder}/{item.name}', 'why': 'not a file, folder or link'})
+    if plan['held']:   # nothing at all is changed until the owner says the workflow's BMAD links may go
+        plan['create'], plan['replace'], plan['remove'] = [], [], []
+    return plan
+
+def print_own_plan(plan, out=print):
+    out(f"Plan for {plan['project']}")
+    lines = (('create', lambda i: f"{i['path']} -> {i['link']}"), ('replace', lambda i: f"{i['path']} (was {i['was']})"),
+             ('remove', lambda i: f"{i['path']} (was {i['was']})"), ('blocked', lambda i: f"{i['path']} ({i['why']})"),
+             ('held', lambda i: f"{i['path']} (was {i['was']})"))
+    for key, show in lines:
+        if plan[key]:   # every entry, one to a line: nothing is changed that was not shown
+            out(f"  {key} ({len(plan[key])}):")
+            for line in sorted(show(item) for item in plan[key]): out(f"    {line}")
+    if not any(plan[key] for key, _ in lines): out('  nothing to change')
+
+def skills_own(project, dry_run=False, drop=False):
+    plan = plan_own(project, drop)
+    if 'refused' in plan:
+        print(f"skills own refused: {plan['refused']}", flush=True); return 3
+    base = Path(plan['project'])
+    if not plan['owns']:
+        print(f"{base} has no BMAD skills of its own, so nothing was changed. "
+              "Copying the workflow's skills into a project is not available yet.", flush=True)
+        return 1
+    print_own_plan(plan)
+    if plan['held']:
+        print("  Held: these links point at the workflow's BMAD skills, which this project does not have. Nothing was "
+              "changed. Run again with --drop-workflow-links to remove them.", flush=True)
+        return 1
+    if dry_run:
+        # Predicted from what own never changes, plus the names it leaves blocked. The project is passed as the
+        # caller spelled it, as it was to the plan: an absolute link through that spelling is the same kind in both.
+        problems = [reason for reason in skills_report(project, git=False)['reasons'] if reason in OWN_PROBLEMS]
+        code = 1 if problems or plan['blocked'] else 0
+        print('  dry run: nothing was written' + (f" (would exit 1: {', '.join(problems + ['blocked'] * bool(plan['blocked']))})" if code else ''), flush=True)
+        return code
+    writer = Writer(); failed = None; step = ('record', 'the changes')
+    if plan['remove'] or plan['replace'] or plan['create']:
+        try: writer.reserve()   # the record first: a link is only touched once its former text has somewhere to go
+        except OSError as error:
+            print(f"skills own refused: the changes could not be recorded under {ROOT/'backups'} "
+                  f"({error.strerror or error}); nothing was changed", flush=True)
+            return 3
+    try:
+        for item in plan['remove']: step = ('remove', item['path']); writer.remove_link(base/item['path'])
+        for item in plan['replace']: step = ('replace', item['path']); writer.replace_link(base/item['path'], item['link'])
+        for item in plan['create']: step = ('create', item['path']); writer.create_link(base/item['path'], item['link'])
+    except OSError as error:
+        failed = f"{step[0]} {step[1]}: {error.strerror or error}"   # the link in the project, not what it points at
+    try:
+        done = writer.finish()
+        if done['changes']: print(f"  {done['changes']} change(s) made and recorded in {done['backup']}")
+    except OSError as error:   # the record could not be brought up to date: say here what it would have held
+        print(f"  The record could not be written ({error.strerror or error}). The changes made were:")
+        print(json.dumps(writer.changes, indent=2), flush=True)
+        failed = failed or 'record the changes'
+    if failed:
+        print(f"  A step failed ({failed}). What was done stays done; run the command again to finish.", flush=True)
+        return 1
+    report = skills_report(project)
+    print_skills_report(report)
+    # Whether it is committed is the check's question. Everything else the check would name is still to do.
+    left = [reason for reason in skills_report(project, git=False)['reasons']]
+    present = [rel for rel in (*SKILL_FOLDERS, '_bmad') if os.path.lexists(base/rel)]
+    print(f"Next: git -C {shlex.quote(str(base))} add {' '.join(present)}, commit, then: agentic-flow skills check {shlex.quote(str(base))}", flush=True)
+    if plan['blocked'] and 'unpaired' not in left and 'inspection-failed' not in left: left.append('blocked')
+    if left: print(f"Left for you: {', '.join(left)}", flush=True)
+    return 1 if left else 0
+
 def merge_hooks(path, command, writer, replace_bmad=False):
     doc = json.loads(read(path) or '{}')
     hooks = doc.setdefault('hooks',{})
@@ -896,8 +1063,11 @@ def main():
     p.add_argument('--config')
     p=sub.add_parser('skills');skills=p.add_subparsers(dest='action',required=True)
     skills.add_parser('check').add_argument('project')
+    p=skills.add_parser('own',allow_abbrev=False);p.add_argument('project')
+    p.add_argument('--dry-run',action='store_true');p.add_argument('--drop-workflow-links',action='store_true')
     args=parser.parse_args()
-    # Read-only: it returns before any writer exists, so it leaves no backup and prints no change count.
+    # `check` is read-only: it returns before any writer exists, so it leaves no backup and prints no change count.
+    if args.command=='skills' and args.action=='own': return skills_own(args.project,args.dry_run,args.drop_workflow_links)
     if args.command=='skills': return skills_check(args.project)
     if args.command=='worktree-cleanup':
         tail=['--apply'] if args.apply and not args.dry_run else ['--dry-run']
