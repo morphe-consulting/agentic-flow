@@ -7,7 +7,7 @@ import sys
 if sys.argv[1:2]==['test-tier']:
     import os;sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
     import test_tiers;sys.exit(test_tiers.main(sys.argv[2:]))
-if sys.argv[1:2]==['skills']:
+if sys.argv[1:2] in (['skills'],['bmad-generation']):
     # `skills check` writes nothing anywhere, so no bytecode either: the packages imported below may live
     # inside the very project it is asked to check (a virtual environment there).
     sys.dont_write_bytecode=True

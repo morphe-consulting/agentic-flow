@@ -964,7 +964,7 @@ def set_loop_models(repo, cfg):
     ok(f"bmad-loop: builds on {m['builder']['model']}, reviews on {m['reviewer']['model']} (.bmad-loop/policy.toml; commit it through a pull request)")
 
 
-BMAD7_VERSION = re.compile(r"7\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
+BMAD7_VERSION = re.compile(r"7\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")   # ASCII digits only: \d would take others
 BMAD_MODULE = re.compile(r"[a-z0-9][a-z0-9-]*")
 BMAD_SKILL_FOLDERS = (".agents/skills", ".claude/skills")
 
@@ -1008,15 +1008,17 @@ def workflow_generation(dt, repo):
 
 
 def bmad6_here(repo):
-    """True when the repository already holds BMAD 6: its manifest, or bmad skills in a skills folder."""
+    """True when the repository already holds BMAD 6: its manifest, or bmad skills in a skills folder.
+    Raises OSError when a skills folder is there and cannot be listed: absence is then not established."""
     if os.path.lexists(repo / "_bmad" / "_config" / "manifest.yaml"):
         return True
     for folder in BMAD_SKILL_FOLDERS:
         try:
-            if any(n == "bmad" or n.startswith("bmad-") for n in os.listdir(repo / folder)):
-                return True
-        except OSError:
-            pass
+            names = os.listdir(repo / folder)
+        except FileNotFoundError:
+            continue
+        if any(n == "bmad" or n.startswith("bmad-") for n in names):
+            return True
     return False
 
 
@@ -1039,7 +1041,12 @@ def bmad7_install(repo, cfg, dt, kind, yes):
     if gen == 7:
         ok("BMAD 7 already installed here (skills-lock.json); not installed again")
         return "present"
-    if bmad6_here(repo):
+    try:
+        six = bmad6_here(repo)
+    except OSError as e:
+        bad(f"cannot tell whether this repository already has BMAD skills ({e}); nothing was installed")
+        return None
+    if six:
         warn("this repository has BMAD 6: moving it to BMAD 7 is not done by this command, so it stays on BMAD 6")
         return "bmad6"
     r = run(["node", "-e", "process.exit(+process.versions.node.split('.')[0] >= 22 ? 0 : 1)"])

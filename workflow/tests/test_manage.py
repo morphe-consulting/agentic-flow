@@ -2715,7 +2715,12 @@ class AfpProjectSetup(unittest.TestCase):
         self.assertEqual(bool(self.ran('npx')),installer,out);self.assertEqual(bool(self.ran('init')),init,out)
         self.assertFalse((self.repo/'.agentic').exists());self.assertNotIn('Recording the project',out)
     def test_generation_command_prints_6_or_7_or_exits_3_and_writes_nothing(self):
-        def gen(): return self.real([sys.executable,'-B',str(SOURCE/'manage.py'),'bmad-generation',str(self.repo)],capture_output=True,text=True,cwd=self.base)
+        import tomlkit,yaml;deps=self.base/'deps'   # its packages too, uncached, as in a project's own virtual environment
+        for mod in (tomlkit,yaml): shutil.copytree(Path(mod.__file__).parent,deps/Path(mod.__file__).parent.name,ignore=shutil.ignore_patterns('__pycache__','*.so'))
+        env={k:v for k,v in os.environ.items() if k not in ('PYTHONDONTWRITEBYTECODE','PYTHONPYCACHEPREFIX')};env['PYTHONPATH']=str(deps)
+        def gen(): return self.real([sys.executable,str(checkout/'manage.py'),'bmad-generation',str(self.repo)],capture_output=True,text=True,cwd=self.base,env=env)
+        # A copy of the workflow with no caches, run as afp runs it (no -B): the command itself must keep bytecode from being written.
+        checkout=self.base/'wf';shutil.copytree(SOURCE,checkout,ignore=shutil.ignore_patterns('__pycache__','backups','node_modules','tests'))
         before=sorted(str(p) for p in self.base.rglob('*'));run=gen();self.assertEqual((run.returncode,run.stdout),(0,'6\n'))
         (self.repo/'skills-lock.json').write_text(json.dumps(self.LOCK7));run=gen();self.assertEqual((run.returncode,run.stdout,run.stderr),(0,'7\n',''))
         (self.repo/'skills-lock.json').write_text('{');run=gen();self.assertEqual((run.returncode,run.stdout),(3,''));self.assertIn('cannot be told',run.stderr);self.assertNotIn('Traceback',run.stderr)
@@ -2741,7 +2746,7 @@ class AfpProjectSetup(unittest.TestCase):
         rc,out=self.setup();self.assertEqual(rc,0,out);self.assertEqual(self.ran('npx')[0][5],'method');self.assertEqual(af.load()['bmad']['version'],'7.2.1')   # recording the project keeps it
         cfg=af.load();self.afp.setkey(cfg,'bmad.version','null');af.save(cfg);self.assertIsNone(af.load()['bmad']['version']);self.assertNotIn('bmad',json.loads(self.config.read_text()))
     def test_a_setting_that_cannot_be_used_stops_before_anything_runs(self):
-        for bmad in ({'version':'latest'},{'version':'7'},{'version':'6.11.0'},{'version':7.2},{'version':'7.2.1 && x'},{'version':'7.2.1\n'},{'version':'07.2.1'},{'version':True},{'version':False},{'version':0},
+        for bmad in ({'version':'latest'},{'version':'7'},{'version':'6.11.0'},{'version':7.2},{'version':'7.2.1 && x'},{'version':'7.2.1\n'},{'version':'07.2.1'},{'version':True},{'version':False},{'version':0},{'version':'7.2\u0661.1'},{'version':'7.\u0662.1'},
                      {'version':'7.2.1','modules':'method'},{'version':'7.2.1','modules':[]},{'version':'7.2.1','modules':['method','Bad']},{'version':'7.2.1','modules':['a;b']},
                      {'version':'7.2.1','modules':['method','method']},{'version':'7.2.1','modules':[1]},{'version':'7.2.1','modules':['-t']}):
             self.calls.clear();self.asked.clear();self.setting(**bmad);rc,out=self.setup();self.stopped(rc,out);self.assertFalse(self.asked,bmad);self.assertFalse(self.ran('node'),bmad);self.assertIn('bmad.',out)
@@ -2777,6 +2782,16 @@ class AfpProjectSetup(unittest.TestCase):
             shutil.rmtree(self.repo);self.repo.mkdir();self.calls.clear();self.config.write_text(json.dumps({'version':1,'bmad':{'version':'7.2.1'}}));make()
             rc,out=self.setup();self.assertEqual(rc,0,out);self.assertFalse(self.ran('npx'));self.assertTrue(self.ran('init'));self.assertIn('stays on BMAD 6',out);self.assertTrue(self.recorded())
         shutil.rmtree(self.repo);self.repo.mkdir();(self.repo/'.agents/skills/other').mkdir(parents=True);self.calls.clear();self.node=0;rc,out=self.setup();self.assertTrue(self.ran('npx'),out)
+    def test_a_skills_folder_that_cannot_be_listed_stops_before_installing(self):
+        self.setting(version='7.2.1');(self.repo/'.agents').mkdir();(self.repo/'.agents/skills').write_text('not a folder')   # listing it fails, and not with "missing"
+        rc,out=self.setup();self.stopped(rc,out);self.assertIn('cannot tell',out);self.assertFalse(self.ran('node'))
+        real=os.listdir
+        def denied(path): 
+            if str(path).endswith('.claude/skills'): raise PermissionError(13,'Permission denied',str(path))
+            return real(path)
+        (self.repo/'.agents/skills').unlink();self.calls.clear()
+        with mock.patch.object(self.afp.os,'listdir',denied): rc,out=self.setup()
+        self.stopped(rc,out);self.assertIn('cannot tell',out)
     def test_declining_runs_no_installer_and_goes_on(self):
         self.setting(version='7.2.1')
         with mock.patch.object(self.afp,'INTERACTIVE',True),mock.patch('builtins.input',side_effect=lambda prompt='':'n' if 'Install BMAD' in prompt else ''):
