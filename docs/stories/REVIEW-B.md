@@ -31,7 +31,7 @@ fails identically on the base revision in a container whose home is /root. 17 ar
 `AfpProjectSetup`): `setup/afp.py` runs in-process, every command it would run is recorded and played by
 a fake, and the generation is answered by the real `manage.py`. Mutation checks: 31 guards, all failed a
 test. Evidence run, not a unit test: an empty repository, Node 22, the real installer at 7.2.1 and the
-real `init`: exit 0, 80 skills pinned in `skills-lock.json`, the two-step finish printed, project
+real `init`: exit 0, 26 skills pinned in `skills-lock.json`, the two-step finish printed, project
 recorded; a second run did not install again. A run against an older workflow checkout stopped with
 I4's message and recorded nothing.
 
