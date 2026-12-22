@@ -24,6 +24,7 @@ import stat
 import shlex
 import subprocess
 import sys
+import tempfile
 import tomllib
 import tomlkit
 import yaml
@@ -1338,16 +1339,20 @@ def bmad7_team_file(project, skill, folder):
     try: team = tomllib.loads(body.decode('utf-8'))
     except ValueError as error: raise ValueError(f'{path} is not valid TOML ({error})')
     ids = bmad7_shipped_ids(folder)
+    reserved = {REVIEW_ID} | {lens for name in REVIEW_LISTS for lens in ids[name]}   # in either list, whichever it ships in
     for name in REVIEW_LISTS:
         entries = team.get('workflow', {}).get(name, []) if isinstance(team.get('workflow', {}), dict) else []
         for entry in (entries if isinstance(entries, list) else []):
             lens = entry.get('id') if isinstance(entry, dict) else None
-            if lens == REVIEW_ID or lens in ids[name]:
+            if lens in reserved:
                 raise ValueError(f"{path} has its own entry for the lens {lens!r} in workflow.{name}. That lens is the mandatory "
                                  "review's to set: remove the entry, then run this again")
     newline = '\r\n' if b'\r\n' in body else '\n'
-    kept = body.rstrip(b' \t\r\n')
-    fresh = mark + (kept + (newline*2).encode() if kept else b'') + bmad7_block(ids, newline).encode()
+    lines = body.splitlines(keepends=True)
+    while lines and not lines[-1].strip(): lines.pop()   # whole blank lines at the end only: the team's last line keeps every byte
+    kept = b''.join(lines)
+    join = (b'' if kept.endswith(b'\n') else newline.encode()) + newline.encode() if kept else b''
+    fresh = mark + kept + join + bmad7_block(ids, newline).encode()
     try: tomllib.loads(fresh[len(mark):].decode('utf-8'))
     except ValueError as error:
         raise ValueError(f'{path}: the review cannot be added as [[workflow.quick_lenses]] and [[workflow.thorough_lenses]] tables '
@@ -1375,7 +1380,9 @@ def bmad7_effective(project, skill, folder):
     elif not isinstance(check, dict) or check.get('ok') is not True or code != 0:
         errors = check.get('errors', []) if isinstance(check, dict) else []
         for error in (errors if isinstance(errors, list) else []):
-            problems.append("BMAD's check: " + str(error.get('message') if isinstance(error, dict) else error))
+            if not isinstance(error, dict): problems.append(f"BMAD's check: {error}"); continue
+            where = ', '.join(f'{key} {error[key]}' for key in ('file', 'key') if error.get(key) and str(error[key]) not in str(error.get('message')))
+            problems.append(f"BMAD's check: {error.get('message')}" + (f' ({where})' if where else ''))
         if not problems: problems.append(f"BMAD's check did not pass (exit {code})")
     if isinstance(check, dict) and isinstance(check.get('checked_files'), list): files = [str(f) for f in check['checked_files']]
     code, merged, wrong = _resolver(project, folder)
@@ -1398,12 +1405,16 @@ def bmad7_effective(project, skill, folder):
     return problems, files
 
 def _put(path, data, mode=0o644):
-    # A whole file or none: written beside its place and moved there.
-    fresh = path.with_name(path.name + '.agentic-flow-new')
+    # A whole file or none: written to a new file of this call's own beside its place, and moved there.
+    handle, name = tempfile.mkstemp(dir=path.parent, prefix=f'.{path.name}.', suffix='.tmp')
     try:
-        fresh.write_bytes(data); os.chmod(fresh, mode); os.replace(fresh, path)
+        try:
+            while data: data = data[os.write(handle, data):]
+            os.fchmod(handle, mode)
+        finally: os.close(handle)
+        os.replace(name, path)
     finally:
-        if os.path.lexists(fresh): os.unlink(fresh)
+        if os.path.lexists(name): os.unlink(name)
 
 def bmad7_review(project, writer, skills=REVIEW_SKILLS):
     # Writes the block into each skill's team file, then asks BMAD's resolver whether the review is effective.
@@ -1419,9 +1430,11 @@ def bmad7_review(project, writer, skills=REVIEW_SKILLS):
                 if os.path.lexists(path): os.unlink(path)
             elif not path.is_file() or path.read_bytes() != old: _put(path, old, modes[path])
         if made and custom.is_dir() and not os.listdir(custom): os.rmdir(custom)
+    kept = len(writer.changes); copies = []
     try:
         custom.mkdir(exist_ok=True)
-        for _, _, path, old, fresh in plans: _put(path, fresh, modes.get(path, 0o644))
+        for _, _, path, old, fresh in plans:
+            if old != fresh: _put(path, fresh, modes.get(path, 0o644))
         wrong = []; read = []
         for skill, folder, path, _, _ in plans:
             problems, files = bmad7_effective(project, skill, folder)
@@ -1433,11 +1446,20 @@ def bmad7_review(project, writer, skills=REVIEW_SKILLS):
                 read = [str(custom/name) for name in names if (custom/name).is_file()]
             raise ValueError(f"The independent review is not effective in {project}, so nothing was written there. "
                              + '; '.join(wrong) + '. Files to look at: ' + (', '.join(read) or 'none found') + '. Put it right, then run this again')
-    except BaseException:
+        # Effective. Now on the record, as Writer.write keeps it: the earlier bytes in the backup folder, one entry a file.
+        for _, _, path, old, fresh in plans:
+            if old == fresh: continue
+            entry = {'path': str(path), 'existed': old is not None}
+            if old is not None:
+                copy = writer.backup/path.as_posix().lstrip('/')
+                copy.parent.mkdir(parents=True, exist_ok=True); copies.append(copy)
+                copy.write_bytes(old); entry['backup'] = str(copy)
+            entry['sha256'] = hashlib.sha256(fresh).hexdigest(); writer.changes.append(entry)
+    except BaseException:   # any failure, to the last step: the project and the record are as they were
+        del writer.changes[kept:]
+        for copy in copies:
+            if os.path.lexists(copy): os.unlink(copy)
         back(); raise
-    # Effective. Now on the record: each file back as it was, then written through the writer, which keeps the backup.
-    back()
-    for _, _, path, _, fresh in plans: writer.write(path, fresh)
 
 BMAD7_SOURCE = 'bmad-code-org/bmad-method'
 

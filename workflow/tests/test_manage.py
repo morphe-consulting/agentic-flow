@@ -2563,7 +2563,7 @@ class Bmad7Review(SkillsCase):
             said=self.refused(P,'BMAD 7 project','not ready for the review','not supported yet',call=lambda w:m.customize(P,'bmad-build-auto',w))
     def test_a_teams_own_content_is_kept_byte_for_byte(self):
         P=self.seven();mine=(b'\xef\xbb\xbf# team notes\r\n[workflow]\r\nreview = "thorough"\r\npersistent_facts = ["be kind"]\r\n\r\n[[workflow.quick_lenses]]\r\nid = "team-quick"\r\ninstruction = "look"\r\n'
-                             b'\r\n[[workflow.thorough_lenses]]\r\nid = "team-deep"\r\ninstruction = "look hard"\r\nwhen = "always"')
+                             b'\r\n[[workflow.thorough_lenses]]\r\nid = "team-deep"\r\ninstruction = "look hard"\r\nwhen = "always"  \t')
         path=self.team(P,'bmad-build-auto',mine,raw=True);os.chmod(path,0o640)
         old=self.team(P,'bmad-code-review','# keep\n[workflow]\non_complete = "say done"\n\n# executable-workflow:start\n[[workflow.review_layers]]\nid = "executable-codex-qa"\ninstruction = "old"\n# executable-workflow:end\n')
         self.init(P)
@@ -2583,6 +2583,7 @@ class Bmad7Review(SkillsCase):
                ('personal conditions ours',('bmad-code-review','.user.toml',lens('thorough_lenses','id = "executable-codex-qa"\ninstruction = '+json.dumps(m.review_recipe())+'\nwhen = ""')),'has a `when` condition'),
                ('bmad 6 personal leftover',('bmad-build-auto','.user.toml',lens('review_layers','id = "executable-codex-qa"\ninstruction = "x"')),"BMAD's check: unknown customization key `workflow.review_layers`"),
                ('team unknown key',('bmad-code-review','.toml','[workflow]\nbogus = 1\n'),"BMAD's check: unknown customization key `workflow.bogus`"),
+               ('personal wrong type',('bmad-code-review','.user.toml','[workflow]\nreview = 7\n'),"`workflow.review` expected str, got int (file "),
                ('team rule',('rules','.toml','[[rules]]\nmatch = "bmad-build-auto"\n[rules.workflow]\nreview = "none"\n'),None),
                ('personal rule',('rules','.user.toml','[[rules]]\nmatch = "bmad-*"\n[rules.workflow]\nreview = "none"\n'),None)]
         for name,(skill,end,text),say in cases:
@@ -2597,6 +2598,7 @@ class Bmad7Review(SkillsCase):
         cases=[('inline list','[workflow]\nquick_lenses = []\n','Write those lists as tables, not inline'),
                ('own review lens','[[workflow.quick_lenses]]\nid = "executable-codex-qa"\ninstruction = ""\n',"has its own entry for the lens 'executable-codex-qa' in workflow.quick_lenses"),
                ('own built-in','[[workflow.thorough_lenses]]\nid = "blind-hunter"\ninstruction = "on again"\n',"has its own entry for the lens 'blind-hunter' in workflow.thorough_lenses"),
+               ('built-in in the other list','[[workflow.quick_lenses]]\nid = "blind-hunter"\ninstruction = "here instead"\n',"has its own entry for the lens 'blind-hunter' in workflow.quick_lenses"),
                ('not toml','[workflow\n','is not valid TOML'),
                ('two starts',m.B7_START+'\n'+m.B7_START+'\n'+m.B7_END+'\n','are not one pair in order'),
                ('end only','[workflow]\n'+m.B7_END+'\n','are not one pair in order'),
@@ -2607,12 +2609,14 @@ class Bmad7Review(SkillsCase):
             P=self.seven(name.replace(' ','-'));path=self.team(P,'bmad-build-auto',text);self.refused(P,say,str(path))
         P=self.seven('not-utf8');path=self.team(P,'bmad-code-review',b'\xff\xfe[workflow]\n',raw=True);self.refused(P,'is not UTF-8',str(path))
         (self.base/'elsewhere').mkdir();outside=self.base/'elsewhere/team.toml';outside.write_text('[workflow]\n')
-        for name,make,say in (('linked file',lambda P:os.symlink(outside,P/'_bmad/custom/bmad-build-auto.toml'),'is a symlink'),
+        for name,make,say in (('linked bmad',lambda P:(os.rmdir(P/'_bmad/custom'),os.rename(P/'_bmad',self.base/'elsewhere/bmad'),os.symlink(self.base/'elsewhere/bmad',P/'_bmad')),f'_bmad is a symlink'),
+                              ('linked file',lambda P:os.symlink(outside,P/'_bmad/custom/bmad-build-auto.toml'),'is a symlink'),
                               ('dangling file',lambda P:os.symlink(self.base/'nowhere',P/'_bmad/custom/bmad-build-auto.toml'),'is a symlink'),
                               ('folder there',lambda P:(P/'_bmad/custom/bmad-build-auto.toml').mkdir(),'is not a regular file'),
                               ('linked custom',lambda P:(os.rmdir(P/'_bmad/custom'),os.symlink(self.base/'elsewhere',P/'_bmad/custom')),'is a symlink')):
             P=self.seven(name.replace(' ','-'));(P/'_bmad/custom').mkdir();make(P);self.refused(P,say)
-        self.assertEqual(outside.read_text(),'[workflow]\n');self.assertEqual(sorted(os.listdir(self.base/'elsewhere')),['team.toml'])
+        self.assertEqual(outside.read_text(),'[workflow]\n');self.assertEqual(sorted(os.listdir(self.base/'elsewhere')),['bmad','team.toml'])
+        self.assertFalse(os.path.lexists(self.base/'elsewhere/bmad/custom'))
     def test_a_resolver_that_misbehaves_and_a_write_that_fails_leave_the_project_as_it_was(self):
         for name,script,say in (('exits','import sys\nsys.stderr.write("boom\\n")\nraise SystemExit(4)\n',"BMAD's resolver gave no result (exit 4: boom)"),
                                 ('garbage','print("not json")\n',"BMAD's resolver gave no result (exit 0)"),
@@ -2629,6 +2633,22 @@ class Bmad7Review(SkillsCase):
         with mock.patch.object(m.os,'replace',replace),self.assertRaises(OSError),contextlib.redirect_stdout(io.StringIO()): m.init(P,w)
         self.assertEqual(_snapshot(P),before);self.assertEqual(w.changes,[]);self.assertFalse(os.path.lexists(P/'_bmad/custom'))    # the folder it made is gone too
         self.assertFalse(os.path.lexists(m.ROOT/'backups'))
+        for fail_at in (1,2):                                                        # the record itself: the backup copy of each file in turn
+            P=self.seven(f'record-fails-{fail_at}')
+            for skill in self.SKILLS: self.team(P,skill,'[workflow]\non_complete = "x"\n')
+            before=_snapshot(P);w=m.Writer();real_write=Path.write_bytes;seen=[]
+            def write_bytes(path,data):
+                if str(path).startswith(str(m.ROOT/'backups')):
+                    seen.append(path)
+                    if len(seen)==fail_at: raise OSError(28,'No space left on device',str(path))
+                return real_write(path,data)
+            with mock.patch.object(Path,'write_bytes',write_bytes),self.assertRaises(OSError),contextlib.redirect_stdout(io.StringIO()): m.init(P,w)
+            self.assertEqual(_snapshot(P),before);self.assertEqual(w.changes,[])
+            self.assertEqual([p for p in (m.ROOT/'backups').rglob('*') if p.is_file()],[])   # no copy of a file that was not changed in the end
+            shutil.rmtree(m.ROOT/'backups')
+        P=self.seven('own-temporary');self.team(P,'bmad-build-auto','[workflow]\nreview = "none"\n')
+        theirs=P/'_bmad/custom/bmad-build-auto.toml.agentic-flow-new';theirs.write_text('not ours')   # a name an earlier version would have taken
+        self.refused(P,"workflow.review is 'none'");self.assertEqual(theirs.read_text(),'not ours')
         P=self.seven('interrupted')
         def interrupt(*a,**k): raise KeyboardInterrupt()
         before=_snapshot(P)
