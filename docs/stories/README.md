@@ -119,3 +119,38 @@ Follow-ups closed (merged, PR #12, tests only):
 Also open: the scripts in pixel-perfect that launch headless Chrome and never close it; who watches the
 worktrees (`fseventsd` growth), which needs admin rights on the machine.
 
+## BMAD 7, second pass (owner, 2026-12-22 afternoon)
+
+BMAD upgrades and updates itself; we do not write a migration. Verified in BMAD 7.2.1: `npx bmad-method
+install` guards a v6 project and asks to confirm the upgrade; `bmad setup` in an agent session then lists
+v6 leftovers, stale settings, retired skills and migrations, backs `_bmad/` up and asks before changing
+anything; `npx bmad-method update` updates a v7 install; `npx bmad-method@6 install` stays on v6.
+
+Owner decisions:
+- `afp project setup` checks whether BMAD is there and which generation, then runs BMAD's own tool: no BMAD,
+  the installer, interactively (the person walks through the options; fixed answers only for unattended
+  runs); BMAD 7, `update`; BMAD 6, offer the upgrade with **no** as the default (unattended runs leave it).
+- Version: BMAD's **latest** release by default; `bmad.version` stays as an optional pin.
+- This makes BMAD 7 the default for a repository with no BMAD. Story B's "stays on BMAD 6" and its `-y`
+  install are to be replaced.
+
+Still ours: the independent review in the project's BMAD settings, and removing what our tooling added to a
+BMAD 6 project that BMAD 7 rejects (our `review_layers` entry) if BMAD's own clean-up does not.
+
+| Story | What | State |
+|---|---|---|
+| B2 | Rework `afp project setup` to the three cases above | not started |
+| B3 | What the workflow ships is BMAD 6.11 (77 skills: the cloud plugin, `skills own` copy, machine links); decide what it ships once projects carry their own BMAD 7 | not started |
+| B4 | The `agent` terminal reads the workflow's own skills and loader, not the project's | not started |
+| B5 | bmad-loop on a BMAD 7 project (init writes for 0.11) | not started |
+| Pilot | One real project end to end, BMAD 6 to 7, on the owner's go | not started |
+
+## Package (owner: "handle steps 1 through 5 on your own", 2026-12-22)
+
+Merged as PR #15: the `tests` workflow (Linux and macOS, pull requests, nightly, by hand), the `stable`
+release branch and `afp update --channel`, the `/root` test now a skip, Node 22 noted for BMAD 7, version
+2.1.0 and `CHANGELOG.md`, `RELEASING.md`. **2.1.0 is not released:** no tag, no `stable` branch, nothing
+published; it waits for B2, since it would otherwise ship the set-up behaviour the owner asked to change.
+npm publishing is the owner's step (this workspace has no npm sign-in). Windows: not tested, by the
+owner's choice. Open product question: worktree clean-up refuses on any machine with git-lfs installed.
+
