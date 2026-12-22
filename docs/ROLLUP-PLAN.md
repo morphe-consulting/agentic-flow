@@ -76,7 +76,13 @@ installer instead of copied in. `executable-workflow` is then archived with a po
    `executable-workflow` archived with a pointer. npm 2.0.0. BMAD 6.11's copies ship as they are (MIT,
    with their notices).
 4. **BMAD 7, afterwards.** `afp project setup` runs `npx bmad-method install`, pinned to a version
-   recorded in the settings, then applies our overrides. Measured on a scratch copy of ExecutableOS
+   recorded in the settings, then applies our overrides. **Stage 1 is built (2026-12-21, decision 144):**
+   opt-in through `bmad.version`, for a repository with no BMAD yet; the workflow's `init` recognises a
+   BMAD 7 install by its `skills-lock.json`, leaves BMAD's skills alone and writes the mandatory
+   independent review into both of BMAD 7's review sets (`quick_lenses`, `thorough_lenses`). Still to
+   do: bmad-loop 0.13 checked with `bmad-loop validate`, the BMAD 7 skills in the cloud plugin, the
+   references to retired skills in the policy and the terminal, moving a BMAD 6 repository over, and
+   the pilot. Measured on a scratch copy of ExecutableOS
    (2026-12-21, bmad-method 7.2.1): the installer puts 29 skills in `.agents/skills/`, links them into
    `.claude/skills/`, writes `skills-lock.json`, replaces the 18 BMAD 6 skills that share a name, and
    leaves the other BMAD 6 skills and `_bmad/` in place; removing those is a separate "bmad setup"

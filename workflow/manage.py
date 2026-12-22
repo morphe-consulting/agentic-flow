@@ -270,32 +270,59 @@ def merge_hooks(path, command, writer, replace_bmad=False):
         hooks[event]=groups
     writer.write(path,json.dumps(doc,indent=2)+'\n')
 
-def customize(project, skill, writer):
+def bmad_major(project):
+    # 7 when the project holds a BMAD 7 install (its installer writes skills-lock.json, naming the
+    # `bmad` router skill from the BMAD-METHOD repository); otherwise 6, the baseline this workflow ships.
+    try:
+        skills=json.loads((Path(project)/'skills-lock.json').read_text()).get('skills',{})
+        if 'BMAD-METHOD' in str(skills.get('bmad',{}).get('source','')): return 7
+    except (OSError,ValueError,AttributeError): pass
+    return 6
+
+def review_sets(skill, major):
+    # The lists of built-in reviews the mandatory independent review replaces, by list name.
+    # BMAD 6 has one list; BMAD 7 has two, and the skill's `review` setting picks between them.
+    if major>=7:
+        return {'quick_lenses':['quick'],
+                'thorough_lenses':['blind-hunter','edge-case-hunter','verification-gap','intent-alignment']}
+    return {'review_layers':['blind-hunter','edge-case-hunter','verification-gap',
+                             'intent-alignment' if skill=='bmad-build-auto' else 'acceptance-auditor']}
+
+QA_LAYER='executable-codex-qa'
+
+def _drop_gate(parsed, sets):
+    # Remove our own entry wherever it is, even disabled or conditional, and any list left empty
+    # (an emptied list is written as `name = []`, which tables appended later cannot extend).
+    workflow=parsed.get('workflow')
+    if workflow is None: return
+    for name in sets:
+        layers=workflow.get(name)
+        if layers is None: continue
+        for i in range(len(layers)-1,-1,-1):
+            if layers[i].get('id')==QA_LAYER:del layers[i]
+        if not len(layers): del workflow[name]
+    # BMAD 7: `review = "none"` runs no review at all, so it cannot stand beside a mandatory one.
+    if 'quick_lenses' in sets and workflow.get('review')=='none': workflow['review']='quick'
+
+def customize(project, skill, writer, major=None):
+    major=bmad_major(project) if major is None else major
+    sets=review_sets(skill,major)
     path=project/'_bmad/custom'/f'{skill}.toml'
     text=read(path)
     # Keep pre-existing customization tables verbatim; append/replace managed block.
     a='# executable-workflow:start'; b='# executable-workflow:end'
     text=re.sub(re.escape(a)+r'.*?'+re.escape(b),'',text,flags=re.S).rstrip()
-    # Append keyed review layers in their own tables. Same-ID entries already present
+    # Append keyed review entries in their own tables. Same-ID entries already present
     # are handled separately by the global policy rather than destroying team recipes.
     doc=tomllib.loads(text) if text else {}
-    # Replace a pre-existing managed layer, even if it was disabled or conditional.
-    if any(x.get('id')=='executable-codex-qa' for x in doc.get('workflow',{}).get('review_layers',[])):
+    workflow=doc.get('workflow',{})
+    # Replace a pre-existing managed entry, even if it was disabled or conditional.
+    if any(x.get('id')==QA_LAYER for name in sets for x in workflow.get(name,[])) or \
+       ('quick_lenses' in sets and workflow.get('review')=='none'):
         parsed=tomlkit.parse(text)
-        layers=parsed['workflow']['review_layers']
-        for i in range(len(layers)-1,-1,-1):
-            if layers[i].get('id')=='executable-codex-qa':del layers[i]
-        # An emptied list is written as `review_layers = []`, which the tables appended below cannot extend.
-        if not len(layers): del parsed['workflow']['review_layers']
+        _drop_gate(parsed,sets)
         text=tomlkit.dumps(parsed).rstrip()
         doc=tomllib.loads(text)
-    ids={x.get('id') for x in doc.get('workflow',{}).get('review_layers',[])}
-    disabled=['blind-hunter','edge-case-hunter','verification-gap',
-              'intent-alignment' if skill=='bmad-build-auto' else 'acceptance-auditor']
-    block=[a]
-    for layer in disabled:
-        if layer not in ids:
-            block += ['[[workflow.review_layers]]',f'id = "{layer}"','instruction = ""','']
     recipe=f'''Run one fresh independent Codex/Astra QA via `agentic-flow qa` from
 {{project-root}}. Build the review prompt from the actual diff scope, acceptance
 criteria/spec, test evidence, and rework count; write large prompt text to a file
@@ -307,33 +334,40 @@ HALT_REWORK or provider/malformed-output failure blocks finalization, with the r
 The runner falls back to a fresh Claude reviewer only when Codex is unavailable.
 Never switch providers for a rejected or malformed review, or self-approve. If
 EXECUTABLE_QA_SESSION=1, perform this review directly instead of launching another session.'''
-    if 'executable-codex-qa' not in ids:
-        block += ['[[workflow.review_layers]]','id = "executable-codex-qa"',
-                  'name = "Independent Codex/Astra QA"',f'instruction = {json.dumps(recipe)}']
-    block += [b]
+    block=[a]
+    for name,disabled in sets.items():
+        ids={x.get('id') for x in doc.get('workflow',{}).get(name,[])}
+        for layer in disabled:
+            if layer not in ids:
+                block += [f'[[workflow.{name}]]',f'id = "{layer}"','instruction = ""','']
+        block += [f'[[workflow.{name}]]',f'id = "{QA_LAYER}"',
+                  'name = "Independent Codex/Astra QA"',f'instruction = {json.dumps(recipe)}','']
+    block[-1]=b
     writer.write(path,text+'\n\n'+'\n'.join(block)+'\n')
     # Personal customization is the last layer. Preserve its other settings but
     # keep this explicitly mandatory review present and unconditional.
     personal=path.with_name(f'{skill}.user.toml')
     if personal.exists():
         parsed=tomlkit.parse(personal.read_text())
+        _drop_gate(parsed,sets)
         if 'workflow' not in parsed:parsed['workflow']=tomlkit.table()
-        if 'review_layers' not in parsed['workflow']:parsed['workflow']['review_layers']=tomlkit.aot()
-        layers=parsed['workflow']['review_layers']
-        for i in range(len(layers)-1,-1,-1):
-            if layers[i].get('id')=='executable-codex-qa':del layers[i]
-        layer=tomlkit.table();layer['id']='executable-codex-qa'
-        layer['name']='Independent Codex/Astra QA';layer['instruction']=recipe
-        layers.append(layer)
+        for name in sets:
+            if name not in parsed['workflow']:parsed['workflow'][name]=tomlkit.aot()
+            layer=tomlkit.table();layer['id']=QA_LAYER
+            layer['name']='Independent Codex/Astra QA';layer['instruction']=recipe
+            parsed['workflow'][name].append(layer)
         writer.write(personal,tomlkit.dumps(parsed))
-    effective={}
-    for source in [path,personal]:
-        if source.exists():
-            for layer in tomllib.loads(source.read_text()).get('workflow',{}).get('review_layers',[]):
-                effective[layer.get('id')]=layer
-    gate=effective.get('executable-codex-qa',{})
-    if gate.get('instruction')!=recipe or gate.get('when'):
-        raise ValueError(f'Mandatory Codex QA is not effective for {project}/{skill}')
+    for name in sets:
+        effective={};review=None
+        for source in [path,personal]:
+            if source.exists():
+                loaded=tomllib.loads(source.read_text()).get('workflow',{})
+                review=loaded.get('review',review)
+                for layer in loaded.get(name,[]):
+                    effective[layer.get('id')]=layer
+        gate=effective.get(QA_LAYER,{})
+        if gate.get('instruction')!=recipe or gate.get('when') or review=='none':
+            raise ValueError(f'Mandatory Codex QA is not effective for {project}/{skill}')
 
 def configure_loop(project, writer, dev=None):
     profile = f'''name = "executable-review"
@@ -386,7 +420,8 @@ def init(project, writer, dev=None):
     instructions(project/'CLAUDE.md',writer)
     # Existing BMAD installation and customization files are never replaced.
     # Missing scaffold files come from the pinned ExecutableOS baseline, with identity adapted.
-    for source in (ROOT/'baseline/_bmad').rglob('*'):
+    major=bmad_major(project)
+    for source in ((ROOT/'baseline/_bmad').rglob('*') if major<7 else ()):
         if not source.is_file() or '__pycache__' in source.parts: continue
         relative=source.relative_to(ROOT/'baseline')
         target=project/relative
@@ -398,6 +433,9 @@ def init(project, writer, dev=None):
         writer.write(target,text)
     for skill in (ROOT/'skills').iterdir():
         if not (skill/'SKILL.md').is_file(): continue
+        # BMAD 7 installs and pins its own skills (skills-lock.json); the BMAD 6 copies shipped here
+        # must not be linked over them. This workflow's own skills are linked either way.
+        if major>=7 and skill.name.startswith('bmad'): continue
         # Through the install link when it names this checkout, so a later move only repoints it.
         install=install_link()
         stable=install/'skills'/skill.name if install.is_symlink() and install.resolve()==ROOT.resolve() else skill
@@ -411,7 +449,7 @@ def init(project, writer, dev=None):
     merge_hooks(project/'.claude/settings.json',command,writer,True)
     merge_hooks(project/'.codex/hooks.json',command,writer,True)
     configure_loop(project,writer,dev)
-    for skill in ['bmad-build-auto','bmad-code-review']:customize(project,skill,writer)
+    for skill in ['bmad-build-auto','bmad-code-review']:customize(project,skill,writer,major)
     # Existing bmad-align drivers use this entrypoint; retain their interface.
     old=project/'.bmad-align/qa-runner.cjs'
     if old.exists():
@@ -419,7 +457,7 @@ def init(project, writer, dev=None):
     settings_file=project/'.executable-workflow.json'
     if not settings_file.exists():settings_file=project/'.agentic-flow.json'
     writer.write(settings_file,json.dumps({
-      'version':1,'baseline':'ExecutableOS BMAD 6.11.0 / bmad-loop 0.11.0',
+      'version':1,'baseline':'BMAD 7 (the project\'s own install; see skills-lock.json)' if major>=7 else 'ExecutableOS BMAD 6.11.0 / bmad-loop 0.11.0',
       'shared_root':str(ROOT),'developer':'either','reviewer':'codex-then-claude',
       'review_model':'gpt-6-astra','status_authority':'local-first',
       'historical_state_migrated':False},indent=2)+'\n')

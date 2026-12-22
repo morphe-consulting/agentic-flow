@@ -952,7 +952,45 @@ def set_loop_models(repo, cfg):
             cleaned.append(args[i]); i += 1
         t["extra_args"] = cleaned + af.effort_args(prov, m[job].get("effort"))
     pol.write_text(tomlkit.dumps(doc))
-    ok(f"bmad-loop: builds on {m['builder']['model']}, reviews on {m['reviewer']['model']} (.bmad-loop/policy.toml; commit it through a pull request)")
+    ok(f"bmad-loop: builds on {ad['dev']['model']}, reviews on {ad['review']['model']} (.bmad-loop/policy.toml; commit it through a pull request)")
+
+
+def bmad7_install(repo, cfg, yes):
+    """BMAD 7 for a repository, when this machine's settings name a version (bmad.version): BMAD's own
+    installer, pinned to that version, puts its skills in the repository before the workflow's init,
+    which then leaves them alone. With no version set, nothing happens here and the workflow's BMAD 6
+    baseline is used as before. A repository that already has BMAD 6 is not upgraded here. False = stop."""
+    b = cfg.get("bmad") or {}
+    version = b.get("version")
+    if not version:
+        return True
+    lock = repo / "skills-lock.json"
+    try:
+        skills = json.loads(lock.read_text()).get("skills", {})
+    except (OSError, ValueError):
+        skills = {}
+    if "BMAD-METHOD" in str((skills.get("bmad") or {}).get("source", "")):
+        ok("BMAD 7 already installed here (skills-lock.json)")
+        return True
+    if (repo / "_bmad" / "_config" / "manifest.yaml").exists():
+        warn("this repository has BMAD 6: moving it to BMAD 7 is not done by this command yet, so it stays on BMAD 6")
+        return True
+    r = run(["node", "-e", "process.exit(+process.versions.node.split('.')[0] >= 22 ? 0 : 1)"])
+    if r.returncode:
+        bad(f"BMAD {version} needs Node.js 22 or later; update Node, or clear the version with  afp config set bmad.version null")
+        return False
+    modules = ",".join(b.get("modules") or [])
+    cmd = ["npx", "-y", f"bmad-method@{version}", "install", "-m", modules, "-t", "claude-code,codex", "-y"]
+    if not confirm(f"Install BMAD {version} in this repository with BMAD's own installer ({modules})?", True, yes):
+        warn("BMAD 7 not installed; the workflow's init will use its BMAD 6 baseline")
+        return True
+    say("        $ " + " ".join(cmd))
+    rc = subprocess.run(cmd, cwd=repo, shell=(SYSTEM == "Windows")).returncode
+    if rc:
+        bad(f"BMAD's installer failed (exit {rc}); nothing else was changed in this repository")
+        return False
+    ok(f"BMAD {version} installed; its skills are pinned in skills-lock.json. In an agent session here, say  bmad setup")
+    return True
 
 
 def cmd_project_setup(a, cfg):
@@ -980,14 +1018,20 @@ def cmd_project_setup(a, cfg):
             ok(f"workflow already set up here ({json.loads(ew.read_text()).get('baseline', '?')})")
         else:
             warn("workflow not set up in this repository yet")
+        if not bmad7_install(repo, cfg, yes):
+            return 1
         if confirm("Run the workflow's init (adds only what is missing; never replaces files)?", True, yes):
             args = [sys.executable, str(dt / "manage.py"), "init", str(repo)] + (["--dev", a.dev] if a.dev else [])
             rc = subprocess.run(args).returncode
             (ok if rc == 0 else bad)("workflow init done" if rc == 0 else f"workflow init failed (exit {rc})")
         have = bmad_version(repo)
         latest = latest_bmad()
-        say(f"  BMAD: this repository {have or 'none'}, workflow baseline {base or '?'}, latest release {latest or '?'}")
-        if latest and base and base.lstrip("v") != latest.lstrip("v"):
+        seven = (repo / "skills-lock.json").exists() and not have
+        if seven:
+            say(f"  BMAD: this repository has BMAD 7 from its own installer (pinned in skills-lock.json); latest release {latest or '?'}")
+        else:
+            say(f"  BMAD: this repository {have or 'none'}, workflow baseline {base or '?'}, latest release {latest or '?'}")
+        if not seven and latest and base and base.lstrip("v") != latest.lstrip("v"):
             warn(f"the workflow's BMAD baseline ({base}) is behind the latest release ({latest}); run  afp update")
     elif tool == "bmad-method":
         if have:

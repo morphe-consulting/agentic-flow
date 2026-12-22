@@ -171,6 +171,54 @@ class Provisioning(unittest.TestCase):
         stop=[h['command'] for g in json.loads((m.HOME/'.claude/settings.json').read_text())['hooks']['Stop'] for h in g['hooks']]
         self.assertEqual(stop,[f"python3 {m.HOME/'.local/share/agentic-flow/session_hook.py'} Stop"])
         self.assertEqual(os.readlink(link),str(m.ROOT))
+    def _bmad7(self):
+        # What BMAD 7's installer leaves: its skills, pinned by skills-lock.json, and no _bmad scaffold.
+        (self.project/'skills-lock.json').write_text(json.dumps({'version':2,'skills':{'bmad':{
+            'source':'bmad-code-org/BMAD-METHOD','commit':'0'*40,'skillPath':'skills/core-tools/bmad/SKILL.md'}}}))
+        own=self.project/'.agents/skills/bmad-build';own.mkdir(parents=True);(own/'SKILL.md').write_text('seven')
+        (m.ROOT/'skills/bmad-build').mkdir();(m.ROOT/'skills/bmad-build/SKILL.md').write_text('six')
+    def _lenses(self,name):
+        d=tomllib.loads((self.project/'_bmad/custom'/name).read_text())['workflow']
+        return {k:{x['id']:x for x in d.get(k,[])} for k in ('quick_lenses','thorough_lenses')},d
+    def test_bmad7_project_keeps_its_own_skills_and_gets_the_review_in_both_lens_sets(self):
+        self._bmad7()
+        self.assertEqual(m.bmad_major(self.project),7)
+        m.init(self.project,m.Writer())
+        self.assertFalse((self.project/'_bmad/config.toml').exists())          # no BMAD 6 scaffold
+        self.assertEqual((self.project/'.agents/skills/bmad-build/SKILL.md').read_text(),'seven')
+        self.assertFalse((self.project/'.claude/skills/bmad-build').exists())  # the BMAD 6 copy is not linked
+        self.assertTrue((self.project/'.claude/skills/example').is_symlink())  # this workflow's own skill is
+        for skill in ['bmad-build-auto.toml','bmad-code-review.toml']:
+            sets,d=self._lenses(skill)
+            self.assertNotIn('review_layers',d)
+            self.assertEqual(sets['quick_lenses']['quick']['instruction'],'')
+            for lens in ['blind-hunter','edge-case-hunter','verification-gap','intent-alignment']:
+                self.assertEqual(sets['thorough_lenses'][lens]['instruction'],'')
+            for name in sets:
+                self.assertIn('agentic-flow qa',sets[name]['executable-codex-qa']['instruction'])
+        self.assertIn('BMAD 7',json.loads((self.project/'.agentic-flow.json').read_text())['baseline'])
+        second=m.Writer();m.init(self.project,second);self.assertEqual(second.changes,[])
+    def test_bmad7_review_none_or_a_disabled_lens_cannot_remove_the_review(self):
+        self._bmad7()
+        root=self.project/'_bmad/custom';root.mkdir(parents=True)
+        off=('[workflow]\nreview="none"\non_complete="keep"\n[[workflow.quick_lenses]]\nid="executable-codex-qa"\ninstruction=""\n'
+             '[[workflow.thorough_lenses]]\nid="team-lens"\ninstruction="team recipe"\n')
+        for name in ['bmad-build-auto.toml','bmad-build-auto.user.toml']:(root/name).write_text(off)
+        m.customize(self.project,'bmad-build-auto',m.Writer())
+        for name in ['bmad-build-auto.toml','bmad-build-auto.user.toml']:
+            sets,d=self._lenses(name)
+            self.assertEqual(d['review'],'quick');self.assertEqual(d['on_complete'],'keep')
+            self.assertEqual(sets['thorough_lenses']['team-lens']['instruction'],'team recipe')
+            for k in sets:
+                gate=sets[k]['executable-codex-qa']
+                self.assertIn('agentic-flow qa',gate['instruction']);self.assertFalse(gate.get('when'))
+        second=m.Writer();m.customize(self.project,'bmad-build-auto',second);self.assertEqual(second.changes,[])
+    def test_a_project_without_a_bmad7_lock_is_treated_as_bmad6(self):
+        self.assertEqual(m.bmad_major(self.project),6)
+        (self.project/'skills-lock.json').write_text('{"skills":{"other":{"source":"someone/else"}}}')
+        self.assertEqual(m.bmad_major(self.project),6)
+        (self.project/'skills-lock.json').write_text('{not json')
+        self.assertEqual(m.bmad_major(self.project),6)
     def test_team_review_customization_preserved(self):
         p=self.project/'_bmad/custom/bmad-build-auto.toml';p.parent.mkdir(parents=True)
         p.write_text('[workflow]\non_complete="custom finish"\n[[workflow.review_layers]]\nid="security-team"\ninstruction="custom review"\n')

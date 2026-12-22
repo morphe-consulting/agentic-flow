@@ -115,6 +115,13 @@ block in `CLAUDE.md` and `AGENTS.md`) and never replaces a file. It reports the 
 version, proposes a fast-test command for `.agentic/fast-test`, and records the project on this
 machine. It commits nothing: review what it left and open a pull request.
 
+**BMAD 7 (optional, new repositories).** By default a repository gets the BMAD 6.11 skills this
+workflow ships. To use BMAD 7 instead, name a version once, `afp config set bmad.version 7.2.1`, and
+`afp project setup` then runs BMAD's own installer at that version (it needs Node 22 or later) before
+the workflow's set-up, which keeps BMAD's skills as installed and adds the independent review to both
+of BMAD 7's review sets. A repository that already has BMAD 6 stays on it; moving one over is not
+automated yet.
+
 **2. The bot.** Create the project's bot in the agent runner, then say in its chat:
 
 > Read `SETUP.md` in the process repository at `<the clone's folder>` and carry it out for this project.
