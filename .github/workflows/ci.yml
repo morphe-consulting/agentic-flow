@@ -4,6 +4,7 @@
 name: tests
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]   # a draft made ready must be tested too
   schedule:
     - cron: "17 9 * * *"        # nightly, 03:17 US Central (standard time)
   workflow_dispatch:

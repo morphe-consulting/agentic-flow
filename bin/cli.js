@@ -42,9 +42,17 @@ function run(cmd, args, opts = {}) {
   return spawnSync(cmd, args, { stdio: 'inherit', ...opts }).status;
 }
 
+// true or false when the repository answered; null when it could not be asked (that is not "no such branch").
 function remoteHasBranch(repo, name) {
   const r = spawnSync('git', ['ls-remote', '--heads', repo, name], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-  return r.status === 0 && r.stdout.split('\n').some((line) => line.trim().endsWith(`refs/heads/${name}`));
+  if (r.status === 0) return r.stdout.split('\n').some((line) => line.trim().endsWith(`refs/heads/${name}`));
+  if (has('gh') && /github\.com[/:]/.test(repo)) {   // a private repository git cannot read yet, but gh can
+    const slug = repo.replace(/^.*github\.com[/:]/, '').replace(/\.git$/, '');
+    const g = spawnSync('gh', ['api', `repos/${slug}/branches/${name}`, '--silent'], { encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'] });
+    if (g.status === 0) return true;
+    if (/404|Not Found/i.test(g.stderr || '')) return false;
+  }
+  return null;
 }
 
 function findPython() {
@@ -97,7 +105,15 @@ function main() {
     fs.mkdirSync(path.dirname(dir), { recursive: true });
     // A branch, so `afp update` can pull it forward later. `stable` is moved to each release; `main` takes
     // every merge. A repository without `stable` (a fork, an older copy) is cloned at `main`.
-    ref = ref || (remoteHasBranch(repo, 'stable') ? 'stable' : 'main');
+    if (!ref) {
+      const released = remoteHasBranch(repo, 'stable');
+      if (released === null) {
+        console.error('Could not ask the repository which branches it has. Check the network, or sign in to GitHub first');
+        console.error('(gh auth login, then gh auth setup-git). To choose yourself, add  --ref stable  or  --ref main.');
+        return 1;
+      }
+      ref = released ? 'stable' : 'main';
+    }
     console.log(`Cloning the process repository (${ref}) into ${dir}`);
     let code = run('git', ['clone', '--branch', ref, repo, dir]);
     if (code !== 0 && has('gh')) {

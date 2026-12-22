@@ -255,13 +255,19 @@ class Run(unittest.TestCase):
                 else: self.assertEqual(g.snapshot()[0]["cwd"], "/tmp")
 
     def test_an_agent_that_ended_between_the_two_readings_is_dropped_and_one_still_there_is_kept(self):
-        done = lambda rc, out="": subprocess.CompletedProcess([], rc, out, "")
+        done = lambda rc, out="", err="": subprocess.CompletedProcess([], rc, out, err)
         ps = ("    7     1   501 ??       Mon Dec  7 09:08:07 2026        0:01.25 node a b\n"
               "    8     1   501 ??       Mon Dec  7 09:08:08 2026        0:01.25 claude --resume\n")
-        for alive, pids in ((False, [7]), (True, [7, 8])):
-            answers = iter([done(0, "    7 node\n    8 claude\n"), done(0, ps), done(1, "p7\nfcwd\nn/tmp\n"), done(0, "Mon Dec  7 09:08:08 2026\n") if alive else done(1)])
+        first = [done(0, "    7 node\n    8 claude\n"), done(0, ps), done(1, "p7\nfcwd\nn/tmp\n")]
+        def snap(*recheck):
+            answers = iter(first + list(recheck))
             with mock.patch.object(g, "_run", lambda cmd: next(answers)), mock.patch.object(g.os, "getuid", lambda: 501):
-                self.assertEqual([p["pid"] for p in g.snapshot()], pids)
+                return [p["pid"] for p in g.snapshot()]
+        self.assertEqual(snap(done(1)), [7])                                                        # gone: dropped
+        self.assertEqual(snap(done(0, "8\n"), done(0, "Mon Dec  7 09:08:08 2026\n")), [7, 8])     # still there: kept, and classify stops the run
+        with self.assertRaises(g.Stop): snap(done(0, "8\n"), done(0, "Tue Dec  8 01:01:01 2026\n"))   # its id is another process now
+        with self.assertRaises(g.Stop): snap(done(2))                                               # the re-check itself failed
+        with self.assertRaises(g.Stop): snap(done(1, "", "ps: error"))
 
     def test_a_stop_part_way_says_how_many_signals_went_out(self):
         two = lambda: self.procs() + [P(310, 1, "node y.js", f"{self.ws}/project/zzz")]
@@ -470,22 +476,29 @@ class ThroughAfp(unittest.TestCase):
         import importlib.util, argparse
         sys.path.insert(0, str(HERE.parent))
         spec = importlib.util.spec_from_file_location("afp_for_channel_test", self.AFP); afp = importlib.util.module_from_spec(spec); spec.loader.exec_module(afp)
-        def go(channel, branch="main", dirty="", fail=None):
+        def go(channel, branch="main", dirty="", fail=None, upstream=None):
             calls = []
             def fake(cmd, **kw):
                 cmd = [str(c) for c in cmd]; calls.append(cmd[3:] if cmd[:2] == ["git", "-C"] else cmd)
-                out = branch + "\n" if "--abbrev-ref" in cmd else dirty if "--porcelain" in cmd else ""
+                moved = ["checkout", "-B"] in [c[:2] for c in calls] or any(c[0] == "branch" for c in calls)
+                out = (upstream or f"origin/{channel if moved and channel else branch}") + "\n" if "@{u}" in cmd else branch + "\n" if "--abbrev-ref" in cmd else dirty if "--porcelain" in cmd else ""
                 return subprocess.CompletedProcess(cmd, 1 if fail and fail in cmd else 0, out, "")
             said = io.StringIO()
             with mock.patch.object(afp.subprocess, "run", fake), mock.patch.object(afp, "cmd_install", lambda a: 0), mock.patch.object(afp, "workflow_models", lambda *a, **k: None), contextlib.redirect_stdout(said):
                 rc = afp.cmd_update(argparse.Namespace(cmd="update", channel=channel))
             return rc, calls, said.getvalue()
-        rc, calls, said = go(None); self.assertEqual(rc, 0); self.assertNotIn("checkout", sum(calls, [])); self.assertIn("follows main: every merge", said)
-        rc, calls, said = go("stable"); self.assertEqual(rc, 0); self.assertIn(["checkout", "-B", "stable", "--track", "origin/stable"], calls); self.assertLess(calls.index(["fetch", "origin", "stable"]), calls.index(["pull", "--ff-only"]))
-        rc, calls, said = go("main"); self.assertNotIn("checkout", sum(calls, []))                       # already there
-        rc, calls, said = go("stable", dirty=" M README.md\n"); self.assertEqual(rc, 1); self.assertNotIn("checkout", sum(calls, [])); self.assertNotIn(["pull", "--ff-only"], calls)
-        rc, calls, said = go("stable", fail="fetch"); self.assertEqual(rc, 1); self.assertNotIn(["pull", "--ff-only"], calls)
-        rc, calls, said = go(None, branch="stable"); self.assertIn("follows stable: releases only", said)
+        changed = lambda calls: [c for c in calls if c[0] in ("checkout", "branch", "pull")]
+        rc, calls, said = go(None); self.assertEqual(rc, 0); self.assertEqual(changed(calls), [["pull", "--ff-only"]]); self.assertIn("follows main: every merge", said)
+        rc, calls, said = go("stable"); self.assertEqual(rc, 0); self.assertIn("follows stable: releases only", said)
+        self.assertEqual([c for c in calls if c[0] in ("fetch", "checkout", "pull")], [["fetch", "origin", "stable"], ["checkout", "-B", "stable", "--track", "origin/stable"], ["pull", "--ff-only"]])
+        for case in (dict(dirty=" M README.md\n"), dict(fail="--porcelain"), dict(fail="fetch")):          # dirty, status failed, branch not on origin
+            rc, calls, said = go("stable", **case); self.assertEqual(rc, 1, case); self.assertEqual(changed(calls), [], case)
+        rc, calls, said = go("stable", branch="HEAD", fail="fetch"); self.assertEqual(rc, 1); self.assertEqual(changed(calls), [])   # at a tag: not moved to main on the way
+        rc, calls, said = go(None, branch="HEAD"); self.assertIn(["checkout", "-B", "main", "--track", "origin/main"], calls)       # at a tag with no channel named: main, as before
+        rc, calls, said = go("stable", branch="stable", upstream="origin/main")                                                      # a branch named stable that follows main
+        self.assertIn(["branch", "--set-upstream-to=origin/stable", "stable"], calls)
+        rc, calls, said = go(None, branch="stable", upstream="origin/main"); self.assertIn("follows main: every merge", said); self.assertNotIn("releases only", said)
+        rc, calls, said = go(None, branch="feature", upstream="origin/feature"); self.assertIn("neither releases nor main", said)
 
 
 if __name__ == "__main__":

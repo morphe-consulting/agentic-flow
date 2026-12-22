@@ -175,7 +175,15 @@ def snapshot():
         p["cwd"] = cwd.get(p["pid"])
     # An agent that ended between the two readings has no working folder and is no longer there: drop it.
     # One that is still running and cannot be read is left in, and stops the run (see classify).
-    return [p for p in procs if p["cwd"] or p["uid"] != os.getuid() or not is_agent(p) or still_same(p["pid"], p["start"])]
+    out = []
+    for p in procs:
+        if not p["cwd"] and p["uid"] == os.getuid() and is_agent(p):
+            if gone(p["pid"]):
+                continue
+            if not still_same(p["pid"], p["start"]):   # its id already belongs to another process, not yet looked at
+                raise Stop("the processes changed while they were being read; the next run will read them again")
+        out.append(p)
+    return out
 
 
 # ---- deciding ---------------------------------------------------------------------------------------
@@ -336,6 +344,16 @@ def mark_asked(state, action, now):
     rec = state["leftovers"].get(f"{action['pid']}:{action['start']}")
     if rec is not None and action["signal"] == "TERM":
         rec["asked"] = now
+
+
+def gone(pid):
+    """True only when the system says there is no such process."""
+    r = _run(["ps", "-o", "pid=", "-p", str(pid)])
+    if r.returncode == 0 and r.stdout.strip():
+        return False
+    if r.returncode == 1 and not r.stdout.strip() and not r.stderr.strip():
+        return True
+    raise Stop(f"the process list could not be read again (ps exit {r.returncode})")
 
 
 def still_same(pid, start):

@@ -55,6 +55,12 @@ test('an existing clone is used as it is, whatever branch it is on', () => {
   assert.match(r.stdout, /branch:main status/);
 });
 
+test('a repository that cannot be asked for its branches stops the install; it is not taken for one without releases', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'launcher-'));
+  const r = launch(base, path.join(base, 'no-such-repository'), 'status');
+  assert.strictEqual(r.status, 1); assert.match(r.stderr, /Could not ask the repository/); assert.ok(!fs.existsSync(path.join(base, 'clone')));
+});
+
 test('--version prints the package version and clones nothing', () => {
   const r = spawnSync(process.execPath, [CLI, '--version'], { encoding: 'utf8' });
   assert.strictEqual(r.stdout.trim(), require('../../package.json').version);

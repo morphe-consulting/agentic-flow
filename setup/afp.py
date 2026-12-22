@@ -857,25 +857,28 @@ def cmd_status(a):
 
 def cmd_update(a):
     head("Pulling the latest process")
-    branch = run(["git", "-C", str(REPO), "rev-parse", "--abbrev-ref", "HEAD"]).stdout.strip()
-    if branch == "HEAD":                       # cloned at a release tag: move to main if nothing is changed
-        if run(["git", "-C", str(REPO), "status", "--porcelain"]).stdout.strip():
-            bad("this clone is on a release tag and has local changes; commit or remove them first"); return 1
-        subprocess.run(["git", "-C", str(REPO), "fetch", "origin", "main"])
-        if subprocess.run(["git", "-C", str(REPO), "checkout", "-B", "main", "--track", "origin/main"]).returncode:
-            bad("could not switch this clone from its release tag to main"); return 1
-    want = getattr(a, "channel", None)
-    if want and want != run(["git", "-C", str(REPO), "rev-parse", "--abbrev-ref", "HEAD"]).stdout.strip():
-        # Only on the owner's word: the bots on this machine read this clone live.
-        if run(["git", "-C", str(REPO), "status", "--porcelain"]).stdout.strip():
+    git = lambda *args, **kw: run(["git", "-C", str(REPO), *args], **kw)
+    branch = git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    want = getattr(a, "channel", None) or ("main" if branch == "HEAD" else None)   # a clone at a release tag moves to main, as before
+    if want:
+        # Moving a clone is only on the owner's word (--channel), or off a tag that cannot be updated: the bots
+        # on this machine read this clone live. Everything is checked and fetched before the checkout changes.
+        st = git("status", "--porcelain")
+        if st.returncode:
+            bad("git status failed here, so this clone was left as it is"); return 1
+        if st.stdout.strip():
             bad(f"this clone has local changes; commit or remove them before moving it to {want}"); return 1
-        if subprocess.run(["git", "-C", str(REPO), "fetch", "origin", want]).returncode \
-                or subprocess.run(["git", "-C", str(REPO), "checkout", "-B", want, "--track", f"origin/{want}"]).returncode:
-            bad(f"could not move this clone to {want}; it is unchanged or still on its earlier branch (git status shows which)"); return 1
-        ok(f"this clone now follows {want}")
+        if subprocess.run(["git", "-C", str(REPO), "fetch", "origin", want]).returncode:
+            bad(f"could not fetch {want} from origin; this clone was left as it is"); return 1
+        if branch != want:
+            if subprocess.run(["git", "-C", str(REPO), "checkout", "-B", want, "--track", f"origin/{want}"]).returncode:
+                bad(f"could not move this clone to {want};  git status  shows where it is now"); return 1
+            ok(f"this clone now follows {want}")
+        elif git("branch", f"--set-upstream-to=origin/{want}", want).returncode:   # a branch of that name following something else
+            bad(f"could not make this clone's {want} follow origin/{want}; it was left as it is"); return 1
     r = subprocess.run(["git", "-C", str(REPO), "pull", "--ff-only"])
-    now = run(["git", "-C", str(REPO), "rev-parse", "--abbrev-ref", "HEAD"]).stdout.strip()
-    say(f"  This clone follows {now}: " + {"stable": "releases only", "main": "every merge, released or not (afp update --channel stable follows releases)"}.get(now, "a branch of its own"))
+    up = git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").stdout.strip()
+    say("  This clone follows " + {"origin/stable": "stable: releases only", "origin/main": "main: every merge, released or not (afp update --channel stable follows releases)"}.get(up, f"{up or 'no branch on origin'}: neither releases nor main"))
     if r.returncode:
         bad("git pull failed (local changes or a diverged branch); fix that, then run  afp update  again")
         return 1
