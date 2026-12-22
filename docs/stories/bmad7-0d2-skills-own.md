@@ -128,7 +128,7 @@ has an absolute text; `git ls-files .agents/skills` equals the inventory plus th
 run there against a second copy of the workflow exits 0.
 
 N16. **Ignored files surface.** With `resources/` in the project's `.gitignore`, after `own`, `git add`
-and commit, `skills check` exits 1 and lists the files under `resources/`.
+and commit, `skills check` exits 1 with reason `ignored` and lists each file under `resources/`.
 
 N17. **Documents.** `workflow/README.md` and the root `README.md` give the command, its flags, the
 commit step, what it removes, and how to recover from an interrupted run; `workflow/README.md` lines
