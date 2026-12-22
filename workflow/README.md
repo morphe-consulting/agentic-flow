@@ -163,6 +163,18 @@ enough): it leaves that project's skill folders as they are, and only gives a re
 skill a relative link in `.agents/skills` when the name is free there. `init` links no skills where
 a skill folder is a symlink or is blocked by a file, and says so.
 
+`init` recognises a BMAD 7 project by `skills-lock.json` in its root: a JSON object whose
+`skills.bmad.source` is `bmad-code-org/BMAD-METHOD` (optionally with `https://github.com/` or
+`git@github.com:` in front and `.git` behind, in any case). There it writes none of BMAD 6's files:
+no scaffold under `_bmad`, no migration of legacy settings, no `review_layers` customization (BMAD 7
+halts a skill on a key it does not declare), and it makes, repoints and mirrors no link to this
+workflow's `bmad-*` skills. Everything else is as for any project, and the settings file's `baseline`
+says BMAD 7. The mandatory independent review is not yet configured in a BMAD 7 project's own
+configuration; `init` says so each time, and `POLICY.md` still requires the review. A
+`skills-lock.json` that is a link, is not a regular file, or is not a JSON object stops `init` before
+it writes anything, because the project's BMAD version is then unknown. Without a lock, or with a
+lock naming anything else, the project is BMAD 6 and `init` behaves as before.
+
 `init` and `loop` configure only; they do not start unattended work. New coding
 sessions are instructed to initialize missing project configuration before
 implementation. Merely opening a directory does not write project files.

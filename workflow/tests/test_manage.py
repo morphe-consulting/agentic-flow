@@ -2369,5 +2369,104 @@ class Bmad7Recognise(SkillsCase):
         for state in self.STATES: self.assertEqual(got[state],want[state],state)
         self.assertIn('_bmad/custom/bmad-build-auto.toml',want['empty']);self.assertIn('_bmad/config.toml',want['empty'])   # the fixture is of BMAD 6 writes
 
+    def test_which_locks_mean_bmad_7(self):
+        P=self.base/'lock';P.mkdir();lock=P/'skills-lock.json'
+        def source(value): return json.dumps({'skills':{'bmad':{'source':value}}})
+        seven=['bmad-code-org/BMAD-METHOD','BMAD-CODE-ORG/bmad-method','  bmad-code-org/BMAD-METHOD\n','https://github.com/bmad-code-org/BMAD-METHOD','HTTPS://GitHub.com/bmad-code-org/BMAD-METHOD.git',
+               'git@github.com:bmad-code-org/BMAD-METHOD.git','bmad-code-org/BMAD-METHOD.GIT']
+        six=['http://github.com/bmad-code-org/BMAD-METHOD','github.com/bmad-code-org/BMAD-METHOD','bmad-code-org/BMAD-METHOD/','https://github.com/bmad-code-org/BMAD-METHOD/',
+             'bmad-code-org/BMAD-METHOD-fork','someone/BMAD-METHOD','bmad-code-org/BMAD','https://github.com/https://github.com/bmad-code-org/BMAD-METHOD',
+             'https://github.com/git@github.com:bmad-code-org/BMAD-METHOD','bmad-code-org/BMAD-METHOD.git.git','https://gitlab.com/bmad-code-org/BMAD-METHOD','x bmad-code-org/BMAD-METHOD','']
+        for value in seven: lock.write_text(source(value));self.assertEqual(m.bmad_generation(P),7,value)
+        for value in six: lock.write_text(source(value));self.assertEqual(m.bmad_generation(P),6,value)
+        for whole in ('{}','{"skills": []}','{"skills": {}}','{"skills": {"bmad": "bmad-code-org/BMAD-METHOD"}}','{"skills": {"bmad": {"source": 7}}}','{"skills": {"bmad": {}}}',
+                      '{"skills": {"other": {"source": "bmad-code-org/BMAD-METHOD"}}}','{"bmad": {"source": "bmad-code-org/BMAD-METHOD"}}'):
+            lock.write_text(whole);self.assertEqual(m.bmad_generation(P),6,whole)
+        os.remove(lock);self.assertEqual(m.bmad_generation(P),6)
+    def damaged(self,P):
+        lock=P/'skills-lock.json';good=self.base/'good-lock.json';good.write_text(self.LOCK7)
+        yield lambda:lock.write_text('{'),'cannot be read as JSON'
+        yield lambda:lock.write_text('[]'),'does not hold a JSON object'
+        yield lambda:lock.write_text('"bmad-code-org/BMAD-METHOD"'),'does not hold a JSON object'
+        yield lambda:lock.write_bytes(b'\xef\xbb\xbf'+self.LOCK7.encode()),'cannot be read as JSON'
+        yield lambda:lock.write_bytes(b'\xff\xfe{}'),'cannot be read as JSON'
+        yield lambda:lock.write_text('['*200000),'cannot be read as JSON'
+        yield lambda:os.symlink(good,lock),'is not a regular file'                      # a link, even to a good lock
+        yield lambda:os.symlink(self.base/'nowhere',lock),'is not a regular file'       # and a dangling one
+        yield lambda:lock.mkdir(),'is not a regular file'
+        yield lambda:os.mkfifo(lock),'is not a regular file'
+    def test_a_damaged_lock_stops_init_and_customize_before_anything(self):
+        P=self.start('legacy');(P/'_bmad/bmm/config.yaml').write_text(': not yaml: [')            # would raise if it were read
+        lock=P/'skills-lock.json'
+        for make,say in self.damaged(P):
+            make();before=_snapshot(P)
+            for call in (lambda w:m.init(P,w),lambda w:m.customize(P,'bmad-build-auto',w)):
+                w=m.Writer()
+                with self.assertRaises(ValueError) as stop,contextlib.redirect_stdout(io.StringIO()): call(w)
+                self.assertIn(say,str(stop.exception));self.assertIn(str(lock),str(stop.exception));self.assertIn("BMAD version cannot be told",str(stop.exception))
+                self.assertEqual(w.changes,[]);self.assertEqual(_snapshot(P),before);self.assertFalse(os.path.lexists(m.ROOT/'backups'))
+            os.rmdir(lock) if lock.is_dir() and not lock.is_symlink() else os.remove(lock)
+    def seven_against_six(self,build,drop,keep_links):
+        # The same start twice, once with BMAD 7's lock: init must leave the two alike but for what the test names.
+        six=self.base/'twin-six';seven=self.base/'twin-seven'
+        for P in (six,seven): P.mkdir();build(P)
+        (seven/'skills-lock.json').write_text(self.LOCK7);start=self.frozen(seven)
+        self.init(six);said,w=self.init(seven)
+        a=self.frozen(six);b=self.frozen(seven);settings=next(n for n in ('.executable-workflow.json','.agentic-flow.json') if n in b)
+        expected={rel:value for rel,value in a.items() if not drop(rel)};expected.update(keep_links)
+        expected['skills-lock.json']=start['skills-lock.json'];expected[settings]=b[settings]
+        for rel in start:                                   # whatever the BMAD 7 project held under _bmad is as it was
+            if rel=='_bmad' or rel.startswith('_bmad/'): expected[rel]=start[rel]
+        self.assertEqual(b,expected)
+        was=json.loads((six/settings).read_text());now=json.loads((seven/settings).read_text())
+        self.assertEqual(now.pop('baseline'),"BMAD 7 (the project's own install; see skills-lock.json)");was.pop('baseline')
+        self.assertEqual(json.loads(json.dumps(now).replace(str(seven),str(six))),was)
+        self.assertEqual(said.count('is a BMAD 7 project: its BMAD files were left as they are, and the independent review is not yet configured'),1)
+        again=_snapshot(seven);said2,w2=self.init(seven);self.assertEqual(_snapshot(seven),again);self.assertEqual(w2.changes,[])   # a second run changes nothing
+        self.assertIn('is a BMAD 7 project',said2)
+        return seven,b
+    def test_init_on_a_bmad_7_project_with_its_skills_installed(self):
+        def build(P):
+            for name in ('bmad','bmad-build-auto','bmad-code-review'): self.real(self.A,name,P);self.pair(name,project=P)
+            self.real(self.C,'deploy',P);(P/'_bmad/custom').mkdir(parents=True);(P/'_bmad/config.toml').write_text('[core]\nname = "seven"\n')
+            (P/'_bmad/custom/bmad-build-auto.toml').write_text('[workflow]\nreview = "thorough"\n')
+        under=lambda rel: rel.startswith('_bmad/')            # the twin got BMAD 6's scaffold and customization there; this one got nothing
+        seven,after=self.seven_against_six(build,under,{})
+        self.assertEqual((seven/'_bmad/custom/bmad-build-auto.toml').read_text(),'[workflow]\nreview = "thorough"\n')
+        self.assertEqual(sorted(os.listdir(seven/'_bmad/custom')),['bmad-build-auto.toml']);self.assertEqual(after[f'{self.A}/deploy'],['link','../../.claude/skills/deploy'])
+        self.assertNotIn(f'{self.C}/agentic-flow',after)       # it owns its BMAD skills: nothing of the workflow's is linked in (0d1)
+    def test_init_on_a_bmad_7_project_whose_skills_are_not_installed_yet(self):
+        def build(P):
+            self.real(self.C,'deploy',P);self.link(self.C,'bmad-a',str(m.ROOT/'skills/bmad-a'),P)          # left by an earlier init, in one folder only
+            (P/'_bmad/bmm').mkdir(parents=True);(P/'_bmad/bmm/config.yaml').write_text('user_name: Pat\n')
+            (P/'.bmad-align').mkdir();(P/'.bmad-align/qa-runner.cjs').write_text('// old\n');(P/'.executable-workflow.json').write_text('{}\n')
+        drop=lambda rel: rel.startswith('_bmad/') or Path(rel).name.startswith('bmad-') and rel.startswith(('.claude/skills/','.agents/skills/'))
+        seven,after=self.seven_against_six(build,drop,{f'{self.C}/bmad-a':['link','<ROOT>/skills/bmad-a']})
+        self.assertEqual(sorted(os.listdir(seven/self.C)),['agentic-flow','bmad-a','deploy','executable-workflow'])
+        self.assertEqual(sorted(os.listdir(seven/self.A)),['agentic-flow','deploy','executable-workflow'])   # no twin for the leftover, no BMAD 6 skill
+        self.assertEqual(sorted(os.listdir(seven/'_bmad')),['bmm']);self.assertIn('.executable-workflow.json',after);self.assertNotIn('.agentic-flow.json',after)
+        (seven/'_bmad/bmm/config.yaml').write_text(': not yaml: [');self.init(seven)                          # the legacy file is not even read
+        os.remove(seven/self.C/'bmad-a');os.symlink(str(self.base/'old/skills/bmad-a'),seven/self.C/'bmad-a');self.init(seven)
+        self.assertEqual(os.readlink(seven/self.C/'bmad-a'),str(self.base/'old/skills/bmad-a'))              # nor is a link repointed
+    def test_init_makes_no_bmad_folder_in_a_bmad_7_project_that_has_none(self):
+        Q=self.base/'own-link7';Q.mkdir();(Q/'skills-lock.json').write_text(self.LOCK7);mine=self.skill(self.base/'mine/bmad-mine')
+        self.link(self.C,'bmad-mine',str(mine),Q);self.init(Q)                                    # a person's own link is not the workflow's: Codex gets it too
+        self.assertTrue((Q/self.A/'bmad-mine').is_symlink())
+        P=self.base/'bare7';P.mkdir();(P/'skills-lock.json').write_text(self.LOCK7);self.init(P)
+        self.assertFalse(os.path.lexists(P/'_bmad'));self.assertTrue((P/'.agentic-flow.json').is_file());self.assertTrue((P/'AGENTS.md').is_file())
+        self.assertEqual(sorted(os.listdir(P/self.A)),['agentic-flow','executable-workflow'])
+    def test_customize_refuses_a_bmad_7_project(self):
+        P=self.base/'c7';(P/'_bmad/custom').mkdir(parents=True);(P/'skills-lock.json').write_text(self.LOCK7);before=_snapshot(P)
+        for skill in ('bmad-build-auto','bmad-code-review'):
+            w=m.Writer()
+            with self.assertRaises(ValueError) as stop: m.customize(P,skill,w)
+            self.assertIn(str(P),str(stop.exception));self.assertIn('BMAD 7 project',str(stop.exception));self.assertIn('not supported yet',str(stop.exception))
+            self.assertEqual(w.changes,[]);self.assertEqual(_snapshot(P),before)
+    def test_documents_describe_bmad_7(self):
+        flat=lambda path:' '.join(path.read_text().split())
+        text=flat(SOURCE/'README.md')
+        for word in ('skills-lock.json','BMAD 7','bmad-code-org/BMAD-METHOD','not yet configured'): self.assertIn(word,text)
+        self.assertIn('BMAD 7',flat(SOURCE.parent/'README.md'));self.assertIn('\n149. ',(SOURCE.parent/'DECISIONS-2026-12-16.md').read_text())
+
 
 if __name__=='__main__':unittest.main()

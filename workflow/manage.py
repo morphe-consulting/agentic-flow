@@ -1252,7 +1252,30 @@ def merge_hooks(path, command, writer, replace_bmad=False):
         hooks[event]=groups
     writer.write(path,json.dumps(doc,indent=2)+'\n')
 
+BMAD7_SOURCE = 'bmad-code-org/bmad-method'
+
+def bmad_generation(project):
+    # 7 when the project's skills-lock.json says its `bmad` skill comes from BMAD's own repository (BMAD 7's
+    # installer writes that), else 6. A lock that is there and cannot be relied on raises: the version is then unknown.
+    path = Path(project)/'skills-lock.json'
+    if not os.path.lexists(path): return 6
+    unknown = "this project's BMAD version cannot be told"
+    if path.is_symlink() or not path.is_file(): raise ValueError(f'{path} is not a regular file: {unknown}')
+    try: lock = json.loads(path.read_bytes().decode('utf-8'))
+    except (OSError, ValueError, RecursionError) as error: raise ValueError(f'{path} cannot be read as JSON ({error}): {unknown}')
+    if not isinstance(lock, dict): raise ValueError(f'{path} does not hold a JSON object: {unknown}')
+    skills = lock.get('skills'); bmad = skills.get('bmad') if isinstance(skills, dict) else None
+    source = bmad.get('source') if isinstance(bmad, dict) else None
+    if not isinstance(source, str): return 6
+    name = source.strip().casefold()
+    for prefix in ('https://github.com/', 'git@github.com:'):   # at most one, and only these
+        if name.startswith(prefix): name = name[len(prefix):]; break
+    if name.endswith('.git'): name = name[:-4]
+    return 7 if name == BMAD7_SOURCE else 6
+
 def customize(project, skill, writer):
+    if bmad_generation(project) == 7:   # BMAD 7 halts a skill on a key it does not declare, and review_layers is one
+        raise ValueError(f'{project} is a BMAD 7 project: writing the review into its configuration is not supported yet')
     path=project/'_bmad/custom'/f'{skill}.toml'
     text=read(path)
     # Keep pre-existing customization tables verbatim; append/replace managed block.
@@ -1360,18 +1383,25 @@ events = {{ SessionStart = "SessionStart", Stop = "Stop" }}
 def init(project, writer, dev=None):
     project=Path(project).expanduser().resolve()
     if not project.is_dir(): raise ValueError(f'Project does not exist: {project}')
+    # Before anything is read or written: which BMAD the project holds. A damaged lock stops here.
+    seven=bmad_generation(project)==7
+    if seven:
+        print(f"{project} is a BMAD 7 project: its BMAD files were left as they are, and the independent review "
+              "is not yet configured in it by this command",flush=True)
     # A skill folder that is a link or blocked: link no skills there, and say so before anything is written.
     blocked=skill_folder_block(project)
     if blocked: print(f'{blocked} is a symlink or not a folder: no skills were linked in {project}',flush=True)
-    legacy=legacy_configs(project) if not (project/'_bmad/config.toml').exists() else {}
-    # Validate and preserve legacy values before adding a new central config.
-    migrate_legacy(project,legacy,writer)
+    if not seven:
+        legacy=legacy_configs(project) if not (project/'_bmad/config.toml').exists() else {}
+        # Validate and preserve legacy values before adding a new central config.
+        migrate_legacy(project,legacy,writer)
     # Existing instructions remain intact, with an explicit adoption override.
     instructions(project/'AGENTS.md',writer)
     instructions(project/'CLAUDE.md',writer)
     # Existing BMAD installation and customization files are never replaced.
     # Missing scaffold files come from the pinned ExecutableOS baseline, with identity adapted.
-    for source in (ROOT/'baseline/_bmad').rglob('*'):
+    # A BMAD 7 project has its own installer's files: none of the BMAD 6 scaffold goes in.
+    for source in ([] if seven else (ROOT/'baseline/_bmad').rglob('*')):
         if not source.is_file() or '__pycache__' in source.parts: continue
         relative=source.relative_to(ROOT/'baseline')
         target=project/relative
@@ -1393,22 +1423,28 @@ def init(project, writer, dev=None):
         for name in classified['.claude/skills']['entries']['real']:   # free there: nothing of that name at all
             writer.link_text(project/'.agents/skills'/name,f'../../.claude/skills/{name}')
     else:
+        roots=install_roots()
         for skill in (ROOT/'skills').iterdir():
             if not (skill/'SKILL.md').is_file(): continue
+            if seven and skill.name.startswith('bmad-'): continue   # BMAD 6's; neither made nor repointed there
             # Through the install link when it names this checkout, so a later move only repoints it.
             install=install_link()
             stable=install/'skills'/skill.name if install.is_symlink() and install.resolve()==ROOT.resolve() else skill
             own_link(project/'.claude/skills'/skill.name,stable,writer)
             own_link(project/'.agents/skills'/skill.name,stable,writer)
         # Expose project-specific Claude additions to Codex as well.
-        for skill in (project/'.claude/skills').iterdir():
+        own=project/'.claude/skills'
+        for skill in ((sorted(own.iterdir()) if own.is_dir() else []) if seven else own.iterdir()):
+            # In a BMAD 7 project a link an earlier init left to a BMAD 6 skill stays, and gets no twin.
+            if seven and skill.name.startswith('bmad-') and skill.is_symlink() and _inside(link_target(skill),roots): continue
             if (skill/'SKILL.md').is_file(): writer.link(project/'.agents/skills'/skill.name,skill)
     writer.write(project/'.bmad-loop/bmad_loop_hook.py',(ROOT/'relay.py').read_bytes())
     command='python3 '+shlex.quote(str(project/'.bmad-loop/bmad_loop_hook.py'))
     merge_hooks(project/'.claude/settings.json',command,writer,True)
     merge_hooks(project/'.codex/hooks.json',command,writer,True)
     configure_loop(project,writer,dev)
-    for skill in ['bmad-build-auto','bmad-code-review']:customize(project,skill,writer)
+    if not seven:
+        for skill in ['bmad-build-auto','bmad-code-review']:customize(project,skill,writer)
     # Existing bmad-align drivers use this entrypoint; retain their interface.
     old=project/'.bmad-align/qa-runner.cjs'
     if old.exists():
@@ -1416,7 +1452,7 @@ def init(project, writer, dev=None):
     settings_file=project/'.executable-workflow.json'
     if not settings_file.exists():settings_file=project/'.agentic-flow.json'
     writer.write(settings_file,json.dumps({
-      'version':1,'baseline':'ExecutableOS BMAD 6.11.0 / bmad-loop 0.11.0',
+      'version':1,'baseline':"BMAD 7 (the project's own install; see skills-lock.json)" if seven else 'ExecutableOS BMAD 6.11.0 / bmad-loop 0.11.0',
       'shared_root':str(ROOT),'developer':'either','reviewer':'codex-then-claude',
       'review_model':'gpt-6-astra','status_authority':'local-first',
       'historical_state_migrated':False},indent=2)+'\n')
