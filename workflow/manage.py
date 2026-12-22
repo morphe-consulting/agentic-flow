@@ -418,16 +418,19 @@ def _git(project, *args, stdin=None):
     # No GIT_ variable of the caller's reaches git: not the ones that pick another repository, index or
     # object store (GIT_DIR, GIT_COMMON_DIR, GIT_OBJECT_DIRECTORY, ...), nor the ones that make it write
     # a trace file. Tracing is switched off outright, since configuration can ask for it too.
-    env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+    # Kept: which configuration files git reads (GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM, GIT_CONFIG_NOSYSTEM).
+    # Messages are asked for untranslated, because "not a repository" is told from git's own words.
+    keep = ('GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_NOSYSTEM')
+    env = {k: v for k, v in os.environ.items() if (not k.startswith('GIT_') or k in keep) and k not in ('LANGUAGE', 'LC_MESSAGES')}
     env.update(GIT_NO_LAZY_FETCH='1', GIT_NO_REPLACE_OBJECTS='1', GIT_OPTIONAL_LOCKS='0', GIT_TERMINAL_PROMPT='0',
-               GIT_TRACE='0', GIT_TRACE2='0', GIT_TRACE2_EVENT='0', GIT_TRACE2_PERF='0')
+               GIT_TRACE='0', GIT_TRACE2='0', GIT_TRACE2_EVENT='0', GIT_TRACE2_PERF='0', LC_ALL='C')
     return subprocess.run(['git', '--no-optional-locks', *args], cwd=project, env=env, input=stdin, capture_output=True)
 
 def _committed_state(project, classified):
     # Compare the commit at HEAD with the disk under the two skill folders. Uses neither status nor the index.
     base = Path(os.path.realpath(project))
     state = {'repository': False, 'head': False, 'uncommitted': [], 'ignored': [], 'changed': [],
-             'gitlinks': [], 'bmad_committed': False, 'failures': [], 'unreadable': []}
+             'gitlinks': [], 'bmad_committed': None, 'failures': [], 'unreadable': []}   # None: not established
     def failed(result):
         state['failures'].append((result.stderr or result.stdout).decode(errors='replace').strip() or f'git exited {result.returncode}')
     try:
@@ -566,7 +569,7 @@ def skills_report(project, git=True):
                       'no-commit': state['repository'] and not state['head'] and not state['failures']})
         if state['head']:
             found.update({'uncommitted': bool(state['uncommitted']), 'ignored': bool(state['ignored']),
-                          'changed': bool(state['changed']), 'bmad-not-committed': not state['bmad_committed']})
+                          'changed': bool(state['changed']), 'bmad-not-committed': state['bmad_committed'] is False})
     report['reasons'] = [reason for reason in REASONS if found.get(reason)]
     return report
 
@@ -599,7 +602,7 @@ def print_skills_report(report, out=print):
             for label, key in (('not committed', 'uncommitted'), ('ignored by git', 'ignored')):
                 if state[key]: out(f"  {label}: {_shown(state[key])}")
             if state['changed']: out('  differs from the commit: ' + _shown([f"{c['path']} ({c['why']})" for c in state['changed']]))
-            if not state['bmad_committed']: out('  no file under _bmad is committed')
+            if state['bmad_committed'] is False: out('  no file under _bmad is committed')
     out('  result: ' + ('committed and complete' if not report['reasons'] else 'not ready (' + ', '.join(report['reasons']) + ')'))
 
 def skills_check(project):
@@ -758,11 +761,16 @@ def init(project, writer, dev=None):
         if relative.as_posix().endswith('/manifest.yaml'):
             text=text.replace('  - claude-code','  - claude-code\n  - codex')
         writer.write(target,text)
+    classified=None if blocked else classify_skills(project)
+    unread=[error for data in (classified or {}).values() for error in data['errors']]
     if blocked: pass
-    elif project_owns_bmad(project):
+    elif unread:
+        # Whether the project has BMAD skills of its own cannot be told, so nothing is linked.
+        print(f'{unread[0]}: the skill folders could not be read, so no skills were linked in {project}',flush=True)
+    elif project_owns_bmad(project,classified):
         # The project's own set is complete: nothing of the workflow's is linked in, and nothing there
         # is changed. A real Claude skill Codex cannot see gets a relative link, which can be committed.
-        for name in classify_skills(project)['.claude/skills']['entries']['real']:   # free there: nothing of that name at all
+        for name in classified['.claude/skills']['entries']['real']:   # free there: nothing of that name at all
             writer.link_text(project/'.agents/skills'/name,f'../../.claude/skills/{name}')
     else:
         for skill in (ROOT/'skills').iterdir():

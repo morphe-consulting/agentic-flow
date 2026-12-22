@@ -23,6 +23,13 @@
 Settings are saved per machine, outside the repository (afp config show prints where). Nothing here
 prints a token or key.
 """
+import sys
+if sys.argv[1:2] == ["workflow"] and "skills" in sys.argv[2:4]:
+    # `skills check` writes nothing, also when the folder it checks is this checkout: no bytecode files
+    # for the modules imported below, nor (through the environment) for the workflow command it runs.
+    import os
+    sys.dont_write_bytecode = True
+    os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 import argparse, getpass, json, os, pathlib, platform, shlex, shutil, subprocess, sys, urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent

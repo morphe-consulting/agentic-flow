@@ -661,13 +661,14 @@ class SkillsClassification(SkillsCase):
         self.assertEqual(report['folders']['.claude/skills']['entries']['real'],['bmad-a'])
         self.assertTrue(report['owns']);self.assertNotIn('no-bmad-skill',report['reasons'])
         self.assertTrue(any(e.startswith('.agents/skills: ') for e in report['inspection_errors']))
-        real_link=os.readlink;self.link('.claude/skills','bad','x')
-        def readlink(path,*a,**k):
+        target=m.link_target;self.link('.claude/skills','bad','x')
+        def unreadable(path):
             if str(path).endswith('/bad'): raise PermissionError(13,'Permission denied')
-            return real_link(path,*a,**k)
-        with mock.patch.object(m.os,'readlink',readlink): report=m.skills_report(self.project,git=False)
+            return target(path)
+        with mock.patch.object(m,'link_target',unreadable): report=self.reasons('inspection-failed')
         self.assertEqual(report['folders']['.claude/skills']['entries']['real'],['bmad-a'])
         self.assertIn('.claude/skills/bad: Permission denied',report['inspection_errors'])
+        self.assertIn('could not be read',self.output)
     def test_lists_are_complete_in_the_report_and_shortened_only_in_print(self):
         for i in range(12): self.link('.claude/skills',f'bmad-n{i:02d}',str(m.ROOT/'skills/bmad-a'))
         report=self.check()
@@ -745,7 +746,8 @@ class SkillsCommitted(SkillsCase):
         self.git('add','_bmad');self.git('commit','-q','-m','only _bmad')    # the skills here are not committed
         for name,value in (('GIT_COMMON_DIR',other/'.git'),('GIT_DIR',other/'.git'),('GIT_OBJECT_DIRECTORY',other/'.git/objects')):
             with mock.patch.dict(os.environ,{name:str(value)}):
-                report=m.skills_report(P);self.assertEqual(report['reasons'],['uncommitted'],name)
+                self.check(P,admin=[P/'.git',other/'.git'],expect=['uncommitted'])   # neither repository is touched
+                self.assertIn('not ready (uncommitted)',self.output)
     def test_tracing_asked_for_by_the_environment_writes_nothing(self):
         P=self.healthy()
         traces={'GIT_TRACE':P/'trace.log','GIT_TRACE2':P/'.git/trace2.log','GIT_TRACE2_EVENT':P/'.git/trace2.json','GIT_TRACE2_PERF':P/'perf.log',
@@ -755,11 +757,38 @@ class SkillsCommitted(SkillsCase):
         for path in traces.values(): self.assertFalse(path.exists(),path)
         # Tracing can also be asked for in the user's git configuration; the check switches it off outright.
         target=self.base/'trace2-from-config.json'
-        (m.HOME/'.gitconfig').write_text(f'[trace2]\n\teventTarget = {target}\n')
-        plain={k:v for k,v in os.environ.items() if not k.startswith('GIT_')}
-        subprocess.run(['git','rev-parse','HEAD'],cwd=P,env=plain,capture_output=True)
-        self.assertTrue(target.exists());target.unlink()      # the control: git, left alone, does write it
+        Path(os.environ['GIT_CONFIG_GLOBAL']).write_text(f'[trace2]\n\teventTarget = {target}\n')
+        self.git('rev-parse','HEAD');self.assertTrue(target.exists());target.unlink()   # the control: git, left alone, writes it
         self.check(expect=[]);self.assertFalse(target.exists())
+    def test_git_reads_only_the_configuration_files_the_caller_named_and_speaks_plainly(self):
+        P=self.healthy();seen=[];run=subprocess.run
+        def spy(command,**kw):
+            if command[0]=='git': seen.append(kw['env'])
+            return run(command,**kw)
+        with mock.patch.dict(os.environ,{'LANGUAGE':'de','LC_MESSAGES':'de_DE.UTF-8','GIT_CONFIG_COUNT':'1','GIT_CONFIG_KEY_0':'core.fileMode','GIT_CONFIG_VALUE_0':'false'}):
+            with mock.patch.object(m.subprocess,'run',spy): self.check(expect=[])
+        self.assertTrue(seen)
+        for env in seen:
+            self.assertEqual(env['GIT_CONFIG_GLOBAL'],os.environ['GIT_CONFIG_GLOBAL']);self.assertEqual(env['GIT_CONFIG_SYSTEM'],os.environ['GIT_CONFIG_SYSTEM'])
+            self.assertEqual(env['LC_ALL'],'C');self.assertNotIn('LANGUAGE',env);self.assertNotIn('LC_MESSAGES',env)
+            self.assertEqual({k for k in env if k.startswith('GIT_CONFIG')},{'GIT_CONFIG_GLOBAL','GIT_CONFIG_SYSTEM'})
+        loose=self.base/'not-a-repo';self.healthy(loose,repo=False) if loose.mkdir() is None else None
+        with mock.patch.dict(os.environ,{'LANGUAGE':'de','LC_ALL':'de_DE.UTF-8'}): self.check(loose,expect=['not-a-repository'])
+    def test_a_failed_listing_says_nothing_about_bmad(self):
+        P=self.healthy();real=m._git
+        def broken(project,*args,**kw):
+            if args[0]=='ls-tree': return subprocess.CompletedProcess(args,128,b'',b'fatal: could not list the tree')
+            return real(project,*args,**kw)
+        with mock.patch.object(m,'_git',broken): report=self.check(expect=['git-failed'])
+        self.assertIsNone(report['git']['bmad_committed']);self.assertNotIn('_bmad',self.output)
+    def test_committed_link_named_skill_md_replaced_by_a_file_with_the_same_bytes(self):
+        P=self.healthy();doc=P/self.S/'SKILL.md';text='resources/r1.md'
+        os.remove(doc);os.symlink(text,doc);self.commit()                 # committed as a link: the entry is no skill
+        self.assertIn('bmad-a',self.check()['folders']['.agents/skills']['entries']['obstruction'])
+        os.remove(doc);doc.write_text(text)                               # on disk a regular file, now a real skill
+        self.assertEqual(m._blob_id(text.encode(),40),self.git('rev-parse','HEAD:'+self.S+'/SKILL.md').stdout.strip())
+        report=self.check();self.assertIn('bmad-a',report['folders']['.agents/skills']['entries']['real'])
+        self.assertEqual(report['reasons'],['changed']);self.assertEqual(self.changed(report),[self.S+'/SKILL.md'])
     def test_a_committed_blob_missing_from_the_object_store_is_a_git_failure(self):
         P=self.healthy();oid=self.git('rev-parse','HEAD:'+self.S+'/SKILL.md').stdout.strip()
         os.remove(P/'.git/objects'/oid[:2]/oid[2:])                    # the file on disk still has that id
@@ -984,6 +1013,17 @@ class SkillsInit(SkillsCase):
         m.globals_setup(m.Writer());self.twice()
         self.assertEqual(os.readlink(stale),str(old/'skills/bmad-b'))
         self.assertEqual(m.classify_skills(self.project)['.claude/skills']['entries']['installer-link'],['bmad-b'])
+    def test_unreadable_skill_folder_gets_no_skills_because_ownership_is_unknown(self):
+        self.real('.agents/skills','bmad-own');self.link('.claude/skills','bmad-b',str(self.base/'old/skills/bmad-b'))
+        real_scan=os.scandir
+        def scan(path):
+            if str(path).endswith('.agents/skills'): raise PermissionError(13,'Permission denied')
+            return real_scan(path)
+        before={f:_snapshot(self.project/f) for f in m.SKILL_FOLDERS};out=io.StringIO()
+        with mock.patch.object(m.os,'scandir',scan),contextlib.redirect_stdout(out): m.init(self.project,m.Writer())
+        self.assertEqual(before,{f:_snapshot(self.project/f) for f in m.SKILL_FOLDERS})
+        self.assertIn('could not be read, so no skills were linked',out.getvalue())
+        self.assertEqual(self.twice(),{'.claude/skills':[],'.agents/skills':[]})   # readable again: it owns, so still nothing of the workflow's
     def test_linked_or_blocked_skill_folder_gets_no_skills(self):
         for rel in m.SKILL_PARENTS:
             for state in ('link','dangling','file'):
@@ -1057,6 +1097,14 @@ class SkillsThroughAfp(SkillsCase):
         (self.project/'.agents/skills/bmad-a/new.md').write_text('x')
         for launch in ((str(SOURCE/'manage.py'),),(str(self.AFP),'workflow'),(str(self.AFP),'workflow','--')):
             run=self.command(*launch,'skills','check',str(self.project));self.assertEqual(run.returncode,1,run.stdout+run.stderr)
+    def test_checking_a_checkout_of_this_repository_leaves_no_bytecode_in_it(self):
+        # afp imports its own modules before it runs anything; a copy with no caches shows whether it writes any.
+        checkout=self.base/'checkout';skip=shutil.ignore_patterns('__pycache__','*.pyc')
+        for part in ('setup','scripts'): shutil.copytree(SOURCE.parent/part,checkout/part,ignore=skip)
+        shutil.copytree(SOURCE,checkout/'workflow',ignore=shutil.ignore_patterns('__pycache__','*.pyc','node_modules','backups','skills','tests'))
+        run=self.command(str(checkout/'setup/afp.py'),'workflow','skills','check',str(checkout),project=checkout)
+        self.assertEqual(run.returncode,1,run.stdout+run.stderr);self.assertIn('no-bmad-skill',run.stdout)
+        self.assertEqual([str(p) for p in checkout.rglob('__pycache__')],[])
     def test_missing_packages_message(self):
         r=self.afp('skills','check',str(self.project),python=('-S',),packages=False)
         self.assertEqual(r.returncode,1);self.assertIn('Python packages missing',r.stdout);self.assertNotIn('Traceback',r.stdout+r.stderr)
