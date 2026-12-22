@@ -74,14 +74,13 @@ everything outside the two skill folders. Every writing test compares all of tha
 (bytes, modes, link texts), with a sentinel outside the project that an obstruction points at.
 
 L8. **Afterwards.** After a run that was not held and in which no step failed, no entry in either folder
-is an installer link, and no in-project absolute link stands opposite a real skill. An in-project
-absolute link with no real skill opposite it leads somewhere else in the project: it is left, reported as
-blocked, and the exit is 1. A second run plans nothing, writes nothing, creates
+is an installer link or an in-project absolute link (by 0d1's Terms that kind always has the real skill
+opposite it; an absolute link to anywhere else is an obstruction and stays). A second run plans nothing, writes nothing, creates
 no `backups/` folder, and exits as the first did unless that was a failure.
 
 L9. **Exit 1:** L3; L4's hold; a step that failed; and, after the run, any reason `skills check` would
 give other than those about git and the commit (a blocked name shows as `unpaired`; also `obstruction`,
-`differs`, `nested-outside-link`, `nested-repository`, `inspection-failed`, `in-project-absolute-link`).
+`differs`, `nested-outside-link`, `nested-repository`, `inspection-failed`).
 The command names them. Whether the result is committed does not affect this command's exit.
 
 L10. **Plan and dry run.** The command prints its plan before writing: links to create, to replace
