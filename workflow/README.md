@@ -29,8 +29,8 @@ and session hooks go through `~/.local/share/agentic-flow`, so this repoints the
 and hooks you made yourself are left alone. A project that has its own BMAD skills is the
 exception: `init` no longer repoints workflow links left in it, so one that went through
 `~/.local/share/agentic-flow` keeps working and one that pointed straight at the old folder
-dangles until it is removed. `agentic-flow skills check <project>` names them; the planned
-`skills own` command will remove them, and until it exists they are deleted by hand.
+dangles until it is removed. `agentic-flow skills check <project>` names them and
+`agentic-flow skills own <project>` removes them.
 
 Dependencies are pinned in `requirements.txt` and updated weekly by Orca's Executable
 bot as draft PRs.
@@ -82,6 +82,30 @@ with exit 0, exit 1 or exit 3:
   link into this workflow), `unpaired`, `uncommitted`, `ignored`, `changed`, `nested-outside-link`.
 - exit 3: the folder cannot be judged: it is not a folder, it is the home folder or this workflow,
   or one of `.claude`, `.claude/skills`, `.agents`, `.agents/skills` is a symlink or not a folder.
+
+`agentic-flow skills own <project> [--dry-run] [--drop-workflow-links]` (also through `afp workflow`)
+makes the links in such a project committable. It works only in a project that has BMAD skills of
+its own; it copies nothing, and in any other project it changes nothing and exits 1.
+
+- Every skill that is real files in one folder gets `../../<that folder>/<name>` in the other:
+  created where the name is free, and put in place of a link into this workflow or an absolute link
+  into the project. A name that is taken by anything else is reported and left.
+- Every other link into this workflow is removed and listed: its own two skills (`agentic-flow`,
+  `executable-workflow`) and any link to a skill the project does not have. Where such a link is to
+  a `bmad-*` skill, nothing at all is changed until the command is run with `--drop-workflow-links`.
+- Real files, links that lead elsewhere, plain files and everything outside the two skill folders
+  are never touched. Each change is recorded in a manifest under `backups/`: the manifest is opened
+  in a new folder before the first link is touched and brought up to date after every change, and
+  if it cannot be opened nothing is changed.
+- The plan is printed first and names every link it will create, replace or remove. `--dry-run`
+  prints the same plan and writes nothing. Both flags must be written out in full.
+- exit 0: done, nothing left to do here. exit 1: something is left that it does not fix (a blocked
+  name, a link that leads outside, copies that differ, a held link) or a step failed; run it again
+  after a failure. exit 3: refused, as `skills check` refuses, and also when either folder cannot be
+  read, an interrupted copy is marked, git has `core.symlinks` set to false, or this workflow's
+  `backups` folder is a symlink or not a folder or the record cannot be started there.
+
+It does not commit. It ends with the `git add` to run; commit, then `skills check` should exit 0.
 
 `init` adds no workflow skill to a project that has its own BMAD skills (one real `bmad-*` skill is
 enough): it leaves that project's skill folders as they are, and only gives a real `.claude/skills`
