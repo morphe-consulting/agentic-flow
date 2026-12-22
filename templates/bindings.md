@@ -25,6 +25,7 @@ Fill every line. "unknown" is a valid answer and means someone has to find out.
 - Business hours (default weekdays 8:00 to 18:00 in the project's time zone):
 - The owner's OK needed above (points across a request's stories): 13
 - Reminder / escalation (business days): 2 / 5
+- Hold tag (optional; a card with it, or under a parent with it, is skipped by the backstop and the Intake pull until the owner removes it):
 
 ## Risk
 - Extra sensitive categories:
