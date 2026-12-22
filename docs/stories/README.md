@@ -106,3 +106,16 @@ Follow-ups closed (merged, PR #12, tests only):
   setup run with default answers, then `afp project setup` again. `init` reported the review configured and
   checked. BMAD's `render_skill.py` then rendered `bmad-code-review` and `bmad-build-auto` (exit 0), and the
   rendered review step of each lists exactly one lens, `executable-codex-qa`, with the review's instruction.
+
+## Machine guard (after the 2026-12-22 memory failure on the bots' machine)
+
+| Story | What | State |
+|---|---|---|
+| G1 | `afp guard`: list and stop what ended agent sessions left running; report idle sessions. `guard-G1-cleaner.md` | merged, PR #13 and #14. Two Codex reviews, both safety halts (15 and 9 findings), fixed; the last fixes unreviewed. Read the mini correctly in a look-only run. Schedule not installed: the owner waits for `afp update` |
+| G1b | Close idle sessions sooner (owner: no cap on work). Needs one idle session closed by hand on the machine and seen to reopen first | not started |
+| G2 | Slack warning at 40 GB, pacer hold at 48 GB (owner's figures) | not started |
+| G3 | Testing: no suites outside `test-tier`; full suite nightly in CI and on the release branch; a `test-tier` adoption pull request per project, each on the owner's go. Only hot-racket and webapp have adopted it | not started |
+
+Also open: the scripts in pixel-perfect that launch headless Chrome and never close it; who watches the
+worktrees (`fseventsd` growth), which needs admin rights on the machine.
+
