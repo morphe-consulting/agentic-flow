@@ -1104,6 +1104,8 @@ def cmd_workflow(a):
         say("  skills check PROJECT                whether a project's skills are its own and committed (changes nothing)")
         say("  skills own PROJECT [--dry-run] [--drop-workflow-links] [--set-aside-temporaries]")
         say("                                      make a project's skills its own: pair them, or copy the workflow's into a project with none")
+        say("  skills machine check|retire|restore [--project PATH] [--except NAME-OR-PATH] [--dry-run]")
+        say("                                      the machine-wide BMAD skill links: check every recorded project, remove them, put them back")
         return 0
     args[0] = WORKFLOW_ALIASES.get(args[0], args[0])
     if args[0] == "skills" and kind == "earlier":
