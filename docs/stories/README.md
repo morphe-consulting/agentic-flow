@@ -95,8 +95,14 @@ mutation checks. One Codex review, run in the cloud session (Codex is signed in 
 fixes the findings that are real behaviour defects, lists the others in the pull request as follow-ups,
 and asks the owner once to merge.
 
-Follow-up open from 0c: an in-process test that `afp update`, `afp install` and `afp project setup` run no
-command containing `machine` (M7).
+Follow-ups closed (branch `bmad7/follow-ups`, tests only):
 
-Follow-ups open from A2: a test with an outer workspace `_bmad` root whose file defeats the review; an evidence
-run of BMAD's `render_skill.py` on a configured project.
+- 0c (M7): `afp update` (which runs `afp install`) and `afp project setup` are run in-process and no command
+  they start contains `machine`.
+- A2: an outer workspace `_bmad` root (team file, personal file or rules file) that sets `workflow.review`
+  to `none` stops `init`, names the outer file and changes nothing in either root; a harmless outer lens is
+  kept. No code change was needed.
+- A2 evidence run, 2026-12-22, not a unit test: empty repository, BMAD 7.2.1 from its installer, BMAD's own
+  setup run with default answers, then `afp project setup` again. `init` reported the review configured and
+  checked. BMAD's `render_skill.py` then rendered `bmad-code-review` and `bmad-build-auto` (exit 0), and the
+  rendered review step of each lists exactly one lens, `executable-codex-qa`, with the review's instruction.
