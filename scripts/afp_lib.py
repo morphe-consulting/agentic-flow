@@ -42,6 +42,10 @@ DEFAULTS = {
     # BMAD 7: with a version here (an exact 7.x.y), `afp project setup` runs BMAD's own installer, pinned to it,
     # in a repository that has no BMAD yet. None keeps the BMAD 6 baseline the workflow ships.
     "bmad": {"version": None, "modules": ["method"]},
+    # The machine guard (scripts/guard.py, decision 152): where the runner keeps worktrees, how long a process
+    # left behind by an ended session may live, how long a session must be quiet to be reported as idle, and
+    # command patterns it must never stop.
+    "guard": {"workspaces": ["~/orca/workspaces"], "leftover_minutes": 30, "idle_minutes": 30, "keep": []},
     "projects": {},                  # "<Project>": {"space_id": "...", "bot": "..."}
     "limits": {"reserve_percent": 15, "active_projects": 7,
                "worker_limits": "dynamic",   # dynamic: the pacer sets workers per day and per run; static: the two below
