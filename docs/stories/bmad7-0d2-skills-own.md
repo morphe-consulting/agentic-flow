@@ -1,5 +1,8 @@
 # Story 0d2: `skills own` makes a project's skills real, committable files
 
+Split 2026-12-22 into `bmad7-0d2a-skills-own-links.md` (links only) and 0d2b (the copy, to be written);
+kept as the record of what was groomed.
+
 Revision 2 (2026-12-22), brought into line with 0d1 as merged (`main` at `31fcb2e`, PR #4).
 Second half of Story 0d (split 2026-12-21). It uses 0d1's Terms (`docs/stories/bmad7-0d1-skills-check.md`),
 its classifier `classify_skills`, its report `skills_report` and its refusals `skills_refusal`

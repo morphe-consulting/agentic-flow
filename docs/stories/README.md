@@ -49,9 +49,10 @@ Each is groomed by two blind passes and approved in scope before any code, then 
 | --- | --- | --- | --- |
 | 0a | Replaced by 0d (see below) | | |
 | 0d1 (merged, PR #4) | A read-only `skills check` says whether a project's skills are real, paired and committed; `init` adds no workflow skill to a project that owns its BMAD skills. `bmad7-0d1-skills-check.md` | 0b | 3 to 5 |
-| 0d2 | `skills own` turns a project's linked skills into real files with relative links, with recovery from an interrupted run. `bmad7-0d2-skills-own.md` | 0d1 | 5 |
+| 0d2a | `skills own` pairs a project's own skills across the two folders with relative links and removes the workflow's links; no copying. Covers ExecutableOS. `bmad7-0d2a-skills-own-links.md` | 0d1 | 3 |
+| 0d2b | `skills own` copies the workflow's skills into a project that has none, with recovery from an interrupted run and the licence notice. Covers canwe-services. To be written from `bmad7-0d2-skills-own.md` and its two grooming reports | 0d2a | 5 |
 | 0b (merged, PR #3) | The texts say "the project's own skills": the block `init` writes, `POLICY.md`, the workflow's skill, with a fallback to the workflow's or plugin's copy where a project has none | none | 2 |
-| 0c | An explicit command checks every recorded project, lists differing copies, then removes the machine-wide BMAD links this installer made; afterwards the machine set-up no longer creates them; undo restores them | 0b, 0d2 | 3 |
+| 0c | An explicit command checks every recorded project, lists differing copies, then removes the machine-wide BMAD links this installer made; afterwards the machine set-up no longer creates them; undo restores them | 0b, 0d2b | 3 |
 | A1 | The workflow recognises a BMAD 7 project: detection, no BMAD 6 scaffold, project links, BMAD 6 output frozen by fixtures | 0c | 3 |
 | A2 | The independent review is effective in a BMAD 7 project's saved configuration, across all four layers, and nothing is written unless it is | A1 | 5 to 8; may split again |
 | B | `afp project setup` runs BMAD's installer when the machine asks for it, and stops on any failure | A2 | 3 |
