@@ -18,7 +18,8 @@ a terminal or anything on the keep list; the orphan at the top of that chain was
 worktree; and no agent and no terminal is working in either worktree. It is
 asked to stop once it has been seen as a leftover for guard.leftover_minutes, and killed if it is still
 there five minutes after being asked. Nothing else is ever signalled. When anything about the machine
-cannot be read, the run stops and signals nothing.
+cannot be read, the run stops and signals nothing; if that happens part way through a run, it stops there
+and says how many signals had already gone out.
 """
 import datetime as dt, fcntl, json, os, pathlib, plistlib, re, signal, subprocess, sys, time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -38,7 +39,8 @@ INTERVAL = 600
 
 
 class Stop(Exception):
-    """The run cannot go on safely; nothing is signalled."""
+    """The run cannot go on safely; nothing more is signalled. `sent` is how many signals had gone out."""
+    sent = 0
 
 
 def settings(cfg):
@@ -78,6 +80,8 @@ def load_settings():
     try:
         saved = json.loads(p.read_text(encoding="utf-8"))
     except FileNotFoundError:
+        if os.path.lexists(p):                        # a link whose target is missing is not "no settings"
+            raise Stop(f"{p} is there and cannot be read (a link to nothing)")
         try:
             os.stat(p.parent)                         # absent, or only hidden by a folder that cannot be entered?
         except FileNotFoundError:
@@ -161,7 +165,9 @@ def snapshot():
     procs = parse_ps(b.stdout, parse_names(a.stdout))
     mine = [str(p["pid"]) for p in procs if p["uid"] == os.getuid()]
     c = _run(["lsof", "-a", "-d", "cwd", "-Fpn", "-p", ",".join(mine)])
-    cwd = parse_cwd(c.stdout)   # lsof exits 1 when any one process has gone; what it printed still holds
+    if c.returncode not in (0, 1):   # 1: one of the processes has gone, and what it printed still holds; anything else: it failed
+        raise Stop(f"the working folders could not be read (lsof exit {c.returncode})")
+    cwd = parse_cwd(c.stdout)
     if not cwd:
         raise Stop("no working folder could be read (lsof)")
     for p in procs:
@@ -206,7 +212,8 @@ def worktree_of(path, roots):
 def named_worktrees(cmd, roots, known=()):
     """Worktrees a command line names: by pattern, and any worktree some process works in whose path appears
     in it whole (that one also finds names with spaces)."""
-    found = {w for w in known if re.search(re.escape(w) + r"""(?=[/\s'"]|$)""", cmd)}
+    plain = re.sub(r"\\(.)", r"\1", cmd)             # a shell-escaped space is a space
+    found = {w for w in known for text in (cmd, plain) if re.search(re.escape(w) + r"""(?=[/\s'"]|$)""", text)}
     for root in roots:
         for m in re.finditer(re.escape(root) + r"/[^/\s'\"]+/[^/\s'\"]+", cmd):
             w = worktree_of(m.group(0), roots)
@@ -311,6 +318,8 @@ def decide(found, state, cfg, now):
         samples = list((olds.get(s["key"]) or {}).get("samples", []))
         if samples and (now - samples[-1][0] > SAMPLE_GAP or s["cpu"] < samples[-1][1] or s["tree"] != (olds[s["key"]].get("tree"))):
             samples = []                              # a gap, a child that came or went: nothing is proven about before
+        if samples and samples[-1][0] == now:
+            samples.pop()                             # a second look in the same run replaces the first
         samples.append([now, s["cpu"]])
         samples = [x for x in samples if now - x[0] <= cfg["idle_minutes"] * 60 + SAMPLE_GAP]
         span = now - samples[0][0]
@@ -324,24 +333,6 @@ def mark_asked(state, action, now):
     rec = state["leftovers"].get(f"{action['pid']}:{action['start']}")
     if rec is not None and action["signal"] == "TERM":
         rec["asked"] = now
-
-
-def _carry(state, new):
-    """The record a later look in the same run decides from: the one this run started with, plus what it has
-    asked since."""
-    out = dict(state, leftovers={k: dict(v) for k, v in state.get("leftovers", {}).items()})
-    for k, v in new.get("leftovers", {}).items():
-        if v.get("asked") is not None:
-            out["leftovers"].setdefault(k, dict(v))["asked"] = v["asked"]
-    return out
-
-
-def _asked(state, action, when):
-    out = dict(state, leftovers={k: dict(v) for k, v in state.get("leftovers", {}).items()})
-    rec = out["leftovers"].get(f"{action['pid']}:{action['start']}")
-    if rec is not None and action["signal"] == "TERM":
-        rec["asked"] = when
-    return out
 
 
 def still_same(pid, start):
@@ -403,7 +394,7 @@ def run(apply, quiet=False, now=None, take=snapshot, same=still_same, signal_fn=
                     # The machine is read again before each worktree's signals: a session may have started
                     # there since. What is saved afterwards is what this latest look found.
                     found = classify(take(), g, uid, me)
-                    again, new = decide(found, _carry(state, new), g, now)
+                    again, new = decide(found, new, g, now)   # from the latest record: what a look cleared stays cleared
                     agreed = {(a["pid"], a["start"], a["signal"]) for a in again}
                     for a in actions:
                         if a["worktree"] != worktree or (a["pid"], a["start"], a["signal"]) not in agreed or not same(a["pid"], a["start"]):
@@ -414,8 +405,10 @@ def run(apply, quiet=False, now=None, take=snapshot, same=still_same, signal_fn=
                             continue
                         except OSError as e:
                             log.write(f"{stamp()} FAILED {a['signal']} {a['pid']} {a['program']} {a['worktree']} ({e.strerror})\n"); continue
-                        state = _asked(state, a, clock()); mark_asked(new, a, clock()); done.append(a)
+                        mark_asked(new, a, clock()); done.append(a)
                         log.write(f"{stamp()} {a['signal']} {a['pid']} {a['program']} {a['worktree']} {a['reason']}\n")
+        except Stop as e:
+            e.sent = len(done); raise
         finally:
             write_state(spath, new)                   # also when the run had to stop part way: what was asked stays recorded
     else:
@@ -461,7 +454,13 @@ def span(minutes):
 
 
 def loaded():
-    return subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{LABEL}"], capture_output=True).returncode == 0
+    """True when launchd has the schedule, False when it says it has none. Anything else is not an answer."""
+    r = subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{LABEL}"], capture_output=True, text=True)
+    if r.returncode == 0:
+        return True
+    if r.returncode == 113 or "could not find service" in ((r.stderr or "") + (r.stdout or "")).lower():
+        return False
+    raise Stop(f"launchctl could not say whether the guard is scheduled (exit {r.returncode}); nothing was removed")
 
 
 def plist_path():
@@ -481,7 +480,9 @@ def plist(cfg):
 
 def install(out=print):
     cfg, _ = load_settings()
-    line = f"*/10 * * * * {sys.executable} {pathlib.Path(__file__).resolve()} --apply --quiet"
+    import shlex
+    env = " ".join(f"{k}={shlex.quote(v)}" for k, v in plist(cfg)["EnvironmentVariables"].items() if k != "PATH")
+    line = f"*/10 * * * * {env + ' ' if env else ''}{shlex.quote(sys.executable)} {shlex.quote(str(pathlib.Path(__file__).resolve()))} --apply --quiet"
     if af.SYSTEM != "Darwin":
         out("This is not macOS, so nothing was installed. To run the guard every 10 minutes add this line to cron:")
         out("  " + line); return 0
@@ -540,7 +541,10 @@ def main(argv):
             return status()
         return run("--apply" in args, "--quiet" in args)
     except Stop as e:
-        print(f"guard stopped, nothing was signalled: {e}", file=sys.stderr)
+        if e.sent:
+            print(f"guard stopped after sending {e.sent} signal(s), which are in guard.log; nothing more was signalled: {e}", file=sys.stderr)
+        else:
+            print(f"guard stopped, nothing was signalled: {e}", file=sys.stderr)
         return 3
 
 

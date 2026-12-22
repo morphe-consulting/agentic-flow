@@ -98,6 +98,9 @@ class Classify(unittest.TestCase):
         spaced = f"{ROOT}/project/other work"
         procs = base() + [P(203, 201, f'git -C "{spaced}" status', "/tmp"), P(300, 1, "node x.js", spaced), P(301, 1, "node x.js", f"{ROOT}/project/elsewhere")]
         self.assertEqual(left(procs), [301])                     # the quoted worktree, spaces and all, is busy
+        escaped = spaced.replace(" ", "\\ ")
+        procs = base() + [P(203, 201, f"sh -c cd {escaped} && make", "/tmp"), P(300, 1, "node x.js", spaced), P(301, 1, "node x.js", f"{ROOT}/project/elsewhere")]
+        self.assertEqual(left(procs), [301])                     # and so is one named with a shell-escaped space
 
     def test_an_agent_whose_working_folder_cannot_be_read_stops_the_run(self):
         with self.assertRaises(g.Stop):
@@ -231,6 +234,39 @@ class Run(unittest.TestCase):
         self.assertEqual(self.sent, [("TERM", 300)])
         self.assertIsNotNone(json.loads((self.runner / "guard-state.json").read_text())["leftovers"][f"300:{self.procs()[-1]['start']}"]["asked"])
 
+    def test_a_timer_cleared_by_one_look_stays_cleared_for_the_rest_of_the_run(self):
+        two = lambda: self.procs() + [P(310, 1, "node y.js", f"{self.ws}/project/zzz")]
+        agent = lambda: two() + [P(400, 1, "claude", f"{self.ws}/project/zzz")]
+        self.go(take=two); self.go(now=T0 + 1800, take=two); self.assertEqual(sorted(self.sent), [("TERM", 300), ("TERM", 310)])
+        looks = iter([two, agent, two])                   # at kill time: a session is in zzz during the first group's look, gone by the second's
+        self.go(now=T0 + 2200, take=lambda: next(looks)())
+        self.assertEqual(sorted(self.sent), [("KILL", 300), ("TERM", 300), ("TERM", 310)])   # 310 is not killed on old timers
+        rec = json.loads((self.runner / "guard-state.json").read_text())["leftovers"]
+        self.assertEqual([(v["first"], v["asked"]) for k, v in rec.items() if k.startswith("310:")], [(T0 + 2200, None)])
+
+    def test_a_reader_that_was_killed_or_failed_stops_the_run(self):
+        done = lambda rc, out="": subprocess.CompletedProcess([], rc, out, "")
+        ps = "    7     1   501 ??       Mon Dec  7 09:08:07 2026        0:01.25 node a b\n"
+        for rc, stops in ((0, False), (1, False), (-9, True), (2, True)):
+            answers = iter([done(0, "    7 node\n"), done(0, ps), done(rc, "p7\nfcwd\nn/tmp\n")])
+            with mock.patch.object(g, "_run", lambda cmd: next(answers)), mock.patch.object(g.os, "getuid", lambda: 501):
+                if stops:
+                    with self.assertRaises(g.Stop): g.snapshot()
+                else: self.assertEqual(g.snapshot()[0]["cwd"], "/tmp")
+
+    def test_a_stop_part_way_says_how_many_signals_went_out(self):
+        two = lambda: self.procs() + [P(310, 1, "node y.js", f"{self.ws}/project/zzz")]
+        self.go(take=two); n = []
+        def same(pid, start):
+            n.append(pid)
+            if len(n) > 1: raise g.Stop("ps failed")
+            return True
+        err = io.StringIO()
+        real = g.run
+        with mock.patch.object(g, "run", lambda apply, quiet=False: real(apply, quiet, now=T0 + 1800, take=two, same=same, signal_fn=lambda a: None, out=lambda *_: None)), contextlib.redirect_stderr(err):
+            self.assertEqual(g.main(["--apply"]), 3)
+        self.assertIn("after sending 1 signal", err.getvalue()); self.assertNotIn("stopped, nothing was signalled", err.getvalue())
+
     def test_still_same_tells_gone_from_unreadable(self):
         done = lambda rc, out="", err="": subprocess.CompletedProcess([], rc, out, err)
         for result, want in ((done(0, "Tue Dec 22 10:00:00 2026\n"), True), (done(0, "Tue Dec 22 10:00:01 2026\n"), False), (done(1), False)):
@@ -244,6 +280,9 @@ class Run(unittest.TestCase):
         self.assertEqual([k.pattern for k in g.load_settings()[1]["keep"]], ["storybook"])
         self.config.write_text("[]")
         with self.assertRaises(g.Stop): g.load_settings()
+        self.config.unlink(); self.config.symlink_to(self.base / "nowhere.json")       # a link to nothing is not "no settings"
+        with self.assertRaises(g.Stop): g.load_settings()
+        self.config.unlink()
         real = pathlib.Path.read_text
         def denied(path, *a, **k):
             if path == self.config: raise PermissionError(13, "Permission denied")
@@ -328,7 +367,7 @@ class Install(unittest.TestCase):
         self.rc = 0; self.still = False
         def fake(cmd, **kw):
             self.calls.append(list(cmd))
-            if "print" in cmd: return subprocess.CompletedProcess(cmd, 0 if self.still else 113, "", "")
+            if "print" in cmd: return subprocess.CompletedProcess(cmd, 5 if self.still is None else 0 if self.still else 113, "", "")
             return subprocess.CompletedProcess(cmd, self.rc if "bootstrap" in cmd else 0, "", "nope")
         for patch in (mock.patch.dict(os.environ, env), mock.patch.object(g.subprocess, "run", fake), mock.patch.object(g.pathlib.Path, "home", lambda: self.base)):
             patch.start(); self.addCleanup(patch.stop)
@@ -363,10 +402,22 @@ class Install(unittest.TestCase):
             self.plist.unlink(); out = []
             with self.assertRaises(g.Stop): g.uninstall(out.append)    # loaded with its file gone is still not "not installed"
 
+    def test_launchd_not_answering_is_not_taken_for_gone(self):
+        with mock.patch.object(g.af, "SYSTEM", "Darwin"):
+            g.install(lambda *_: None); self.still = None              # launchctl print fails for another reason
+            with self.assertRaises(g.Stop): g.uninstall(lambda *_: None)
+            self.assertTrue(self.plist.exists())
+        answers = {0: True, 113: False}
+        for rc, want in answers.items():
+            with mock.patch.object(g.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, rc, "", "")): self.assertEqual(g.loaded(), want)
+        with mock.patch.object(g.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "Could not find service")): self.assertFalse(g.loaded())
+        with mock.patch.object(g.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 5, "", "Input/output error")), self.assertRaises(g.Stop): g.loaded()
+
     def test_elsewhere_install_changes_nothing_and_prints_the_cron_line(self):
         out = []
         with mock.patch.object(g.af, "SYSTEM", "Linux"): g.install(out.append)
         self.assertFalse(self.plist.exists()); self.assertEqual(self.calls, []); self.assertIn("*/10 * * * *", out[-1]); self.assertIn("--apply --quiet", out[-1])
+        self.assertIn(f"ORCA_USER_DATA_PATH={self.base / 'runner'} ", out[-1]); self.assertIn(f"AGENTIC_FLOW_CONFIG={self.base / 'config.json'} ", out[-1])   # the scheduled run reads what this one reads
 
 
 class ThroughAfp(unittest.TestCase):
@@ -394,6 +445,15 @@ class ThroughAfp(unittest.TestCase):
         for fn in (afp.cmd_install, afp.cmd_update, afp.cmd_project_setup):
             self.assertNotIn("guard", inspect.getsource(fn), fn.__name__)
         self.assertIn('"guard.py"), "uninstall"', inspect.getsource(afp.cmd_uninstall))
+        with tempfile.TemporaryDirectory() as tmp:        # a schedule that will not go stops the uninstall before anything is deleted
+            base = pathlib.Path(tmp); cfg = base / "config.json"; cfg.write_text("{}"); (base / ".local/bin").mkdir(parents=True); shim = base / ".local/bin/afp"; shim.write_text("x")
+            calls = []
+            def fake(cmd, **kw):
+                calls.append([str(c) for c in cmd]); return subprocess.CompletedProcess(cmd, 3 if "guard.py" in " ".join(map(str, cmd)) else 0, "", "still scheduled")
+            import argparse
+            with mock.patch.dict(os.environ, {"AGENTIC_FLOW_CONFIG": str(cfg)}), mock.patch.object(afp.subprocess, "run", fake), mock.patch.object(afp.af, "HOME", base), contextlib.redirect_stdout(io.StringIO()) as said:
+                self.assertEqual(afp.cmd_uninstall(argparse.Namespace(purge=True)), 1)
+            self.assertTrue(cfg.exists()); self.assertTrue(shim.exists()); self.assertEqual(len(calls), 1); self.assertIn("nothing else was removed", said.getvalue())
 
 
 if __name__ == "__main__":

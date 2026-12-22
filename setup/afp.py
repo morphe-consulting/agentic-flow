@@ -1291,9 +1291,14 @@ def cmd_script(a):
 
 
 def cmd_uninstall(a):
+    r = run([sys.executable, str(REPO / "scripts" / "guard.py"), "uninstall"])
+    if r.returncode:
+        # A schedule left behind would go on stopping processes, and without the saved settings it would
+        # do so without this machine's keep list: nothing else is removed until it is gone.
+        bad(f"the guard's schedule could not be removed ({(r.stderr or r.stdout or '').strip()[-200:]}); nothing else was removed. Run  afp guard uninstall  and then this again")
+        return 1
     run([sys.executable, str(REPO / "scripts" / "install-stop-hook.py"), "--remove"])
     ok("Stop hook removed")
-    run([sys.executable, str(REPO / "scripts" / "guard.py"), "uninstall"])   # a schedule left behind would go on stopping processes
     for f in (af.HOME / ".local" / "bin" / "afp", af.HOME / ".local" / "bin" / "afp.cmd"):
         if f.exists():
             f.unlink(); ok(f"removed {f}")
