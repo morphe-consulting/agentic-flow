@@ -17,8 +17,8 @@ change to the process or the installer reaches new machines when it is merged, a
 4. Check: `npx @morphe-consulting/agentic-flow@<version> --version`.
 
 The scope is the npm account `morphe-consulting` (formerly `morphe_os`, which still publishes
-`@morphe_os/adapter-sdk`). The package is public: anyone can run the launcher, but cloning still
-needs a GitHub sign-in that can clone this repository.
+`@morphe_os/adapter-sdk`). The package and the repository are public: anyone can run the launcher,
+and cloning needs no sign-in.
 
 Package settings on npmjs.com: publishing access is set to require two-factor authentication and
 disallow bypass tokens, since releases are published by hand. A trusted publisher (GitHub Actions)

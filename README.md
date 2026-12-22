@@ -35,8 +35,6 @@ You need first:
 - **Node 18 or later, git, and Python 3.11 or later.** On a new Mac: install Homebrew, then
   `brew install node python` (`xcode-select --install` brings git). The installer itself runs on
   Python 3.9; the development workflow needs 3.11.
-- **A GitHub sign-in that can clone this repository,** while the repository is private:
-  `gh auth login`, then `gh auth setup-git`.
 
 What the command does:
 
