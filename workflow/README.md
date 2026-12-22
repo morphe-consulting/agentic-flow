@@ -26,7 +26,10 @@ Moving the checkout later: run `python3 <new folder>/manage.py globals` (the
 `agentic-flow` command stops working until you do, and says so), then
 `agentic-flow init <project>` for each initialized project. Global and project skill links
 and session hooks go through `~/.local/share/agentic-flow`, so this repoints them; links
-and hooks you made yourself are left alone.
+and hooks you made yourself are left alone. A project that has its own BMAD skills is the
+exception: `init` no longer repoints workflow links left in it, so one that went through
+`~/.local/share/agentic-flow` keeps working and one that pointed straight at the old folder
+dangles. `agentic-flow skills check <project>` names them.
 
 Dependencies are pinned in `requirements.txt` and updated weekly by Orca's Executable
 bot as draft PRs.
@@ -65,6 +68,25 @@ agentic-flow loop /absolute/path/to/project --dev claude
 agentic-flow qa-file /tmp/review.json /tmp/review-prompt.txt
 ```
 
+`agentic-flow skills check <project>` (also `afp workflow skills check <project>`) says whether a
+project carries its skills itself, so that every worktree and clone has them for Claude and Codex.
+It changes nothing. It lists each entry of `.claude/skills` and `.agents/skills` by kind and ends
+with exit 0, exit 1 or exit 3:
+
+- exit 0: the project has BMAD skills of its own; every skill is real files in one of the two
+  folders and real files or a relative link (`../../.agents/skills/<name>`) in the other; and all
+  of it, with at least one file under `_bmad`, is in the current commit exactly as it is on disk.
+  The comparison is of raw bytes, executable bits and link texts, and does not use git's index.
+- exit 1: something is not so. The last line names the reasons, for example `installer-link` (a
+  link into this workflow), `unpaired`, `uncommitted`, `ignored`, `changed`, `nested-outside-link`.
+- exit 3: the folder cannot be judged: it is not a folder, it is the home folder or this workflow,
+  or one of `.claude`, `.claude/skills`, `.agents`, `.agents/skills` is a symlink or not a folder.
+
+`init` adds no workflow skill to a project that has its own BMAD skills (one real `bmad-*` skill is
+enough): it leaves that project's skill folders as they are, and only gives a real `.claude/skills`
+skill a relative link in `.agents/skills` when the name is free there. `init` links no skills where
+a skill folder is a symlink or is blocked by a file, and says so.
+
 `init` and `loop` configure only; they do not start unattended work. New coding
 sessions are instructed to initialize missing project configuration before
 implementation. Merely opening a directory does not write project files.
@@ -88,7 +110,8 @@ and voice/UI preferences are not converted into equivalent Codex features.
 and duplicate worktree copies were not mass-edited; global defaults also apply
 when those are opened. All replaced files are backed up under `backups/`; each
 run's `manifest.json` records original files and newly created files/symlinks.
-Generated links target this local shared directory; keep it in place. Changes
+Generated links target this local shared directory; keep it in place (a project's own committed
+skills do not: see `skills check` above). Changes
 are local and uncommitted, and should be reviewed before adding them to Git.
 
 Tests: `python3 -m unittest discover -s tests` and `node --test tests/qa.test.cjs`.

@@ -8,6 +8,7 @@ if sys.argv[1:2]==['test-tier']:
     import test_tiers;sys.exit(test_tiers.main(sys.argv[2:]))
 import argparse
 import datetime
+import errno
 import hashlib
 import json
 import os
@@ -128,6 +129,13 @@ class Writer:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.symlink_to(target, target_is_directory=target.is_dir())
         self.changes.append({'path':str(path),'existed':False,'link':str(target)})
+    def link_text(self, path, text):
+        # A link with exactly this text (relative texts stay relative). An occupied path is left alone.
+        path = Path(path)
+        if os.path.lexists(path): return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(text, path, target_is_directory=True)
+        self.changes.append({'path':str(path),'existed':False,'link':text})
     def finish(self):
         if self.changes:
             self.backup.mkdir(parents=True, exist_ok=True)
@@ -251,6 +259,293 @@ def own_link(path, target, writer, roots=None):
         os.replace(fresh,path)  # atomic swap of the link itself
         return
     writer.link(path,target)
+
+# ---- Skills in a project (story 0d1): a read-only check, and what `init` may link ----
+SKILL_FOLDERS = ('.claude/skills', '.agents/skills')
+SKILL_PARENTS = ('.claude', '.claude/skills', '.agents', '.agents/skills')
+OWN_MARKER = '.agents/skills/.own-in-progress'  # written by `skills own` while it copies (story 0d2)
+KINDS = ('real', 'paired', 'installer-link', 'in-project-absolute-link', 'obstruction')
+REASONS = ('no-bmad-skill', 'installer-link', 'in-project-absolute-link', 'obstruction', 'unpaired', 'differs',
+           'nested-outside-link', 'nested-repository', 'marker', 'not-a-repository', 'no-commit', 'uncommitted',
+           'ignored', 'changed', 'bmad-not-committed', 'inspection-failed', 'git-failed')
+
+def cache_name(name):
+    return name == '__pycache__' or name == '.DS_Store' or name.endswith('.pyc')
+
+def cache_path(rel):
+    return any(cache_name(part) for part in Path(rel).parts)
+
+def skill_folder_block(project):
+    # The first of the four folders that is a link (dangling included) or is in the way as a non-folder.
+    for rel in SKILL_PARENTS:
+        path = Path(project)/rel
+        if path.is_symlink() or (os.path.lexists(path) and not path.is_dir()): return rel
+    return None
+
+def skills_refusal(project):
+    # Why a project's skills cannot be judged at all, or None.
+    project = Path(project).expanduser()
+    if not project.is_dir(): return f'{project} is not a folder'
+    real = Path(os.path.realpath(project))
+    if real == Path(os.path.realpath(HOME)): return f'{project} is the home folder'
+    for owned in install_roots():
+        owned = Path(os.path.realpath(owned))
+        if real == owned or owned in real.parents: return f'{project} is inside the workflow at {owned}'
+    block = skill_folder_block(project)
+    if block: return f'{block} is a symlink or not a folder'
+    return None
+
+def _is_real_skill(path):
+    path = Path(path); skill = path/'SKILL.md'
+    return path.is_dir() and not path.is_symlink() and skill.is_file() and not skill.is_symlink()
+
+def classify_skills(project):
+    # Every entry of both skill folders by kind. No git, and nothing is written.
+    base = Path(os.path.abspath(Path(project).expanduser())); resolved = Path(os.path.realpath(base))
+    roots = install_roots(); out = {}
+    for index, folder in enumerate(SKILL_FOLDERS):
+        other = SKILL_FOLDERS[1-index]
+        kinds = {kind: [] for kind in KINDS}; occupied = []
+        here = base/folder
+        for item in (sorted(os.scandir(here), key=lambda e: e.name) if here.is_dir() else []):
+            name = item.name
+            if name.startswith('.') or cache_name(name): continue
+            path = Path(item.path)
+            if item.is_symlink():
+                text = os.readlink(path); twin = base/other/name
+                if text == f'../../{other}/{name}' and _is_real_skill(twin): kind = 'paired'
+                elif _inside(link_target(path), roots): kind = 'installer-link'
+                elif os.path.isabs(text) and _is_real_skill(twin) and Path(os.path.normpath(text)) in (twin, resolved/other/name):
+                    kind = 'in-project-absolute-link'
+                else: kind = 'obstruction'
+            elif item.is_dir(follow_symlinks=False):
+                kind = 'real' if _is_real_skill(path) else 'obstruction'
+            else:
+                occupied.append(name); continue
+            kinds[kind].append(name)
+        out[folder] = {'entries': kinds, 'occupied': occupied}
+    return out
+
+def _kind_of(classified, folder, name):
+    return next((kind for kind, names in classified[folder]['entries'].items() if name in names), None)
+
+def project_owns_bmad(project, classified=None):
+    classified = classify_skills(project) if classified is None else classified
+    marker = Path(project)/OWN_MARKER
+    return os.path.lexists(marker) or any(
+        name.startswith('bmad-') for folder in SKILL_FOLDERS for name in classified[folder]['entries']['real'])
+
+def _walk_tree(top):
+    # Every regular file and symlink under top as (relative path, 'file' or 'link'), following no link and
+    # leaving cache names out. `.git` at any depth is reported as ('.../.git', 'git') and not entered.
+    stack = [Path(top)]
+    while stack:
+        folder = stack.pop()
+        for item in sorted(os.scandir(folder), key=lambda e: e.name):
+            rel = Path(item.path).relative_to(top).as_posix()
+            if cache_name(item.name): continue
+            if item.name == '.git': yield rel, 'git'; continue
+            if item.is_symlink(): yield rel, 'link'
+            elif item.is_dir(follow_symlinks=False): stack.append(Path(item.path))
+            else: yield rel, 'file'
+
+def _tree_signature(top):
+    signature = {}
+    for rel, kind in _walk_tree(top):
+        path = Path(top)/rel
+        if kind == 'link': signature[rel] = ('link', os.readlink(path))
+        elif kind == 'file':
+            signature[rel] = ('file', hashlib.sha256(path.read_bytes()).hexdigest(), bool(path.stat().st_mode & 0o100))
+    return signature
+
+def _outside_link(entry, path):
+    # A link inside a skill that points out of it, by its text, lexically or once resolved; or a cycle.
+    text = os.readlink(path)
+    if os.path.isabs(text): return True
+    entry = Path(os.path.normpath(entry))
+    if not _inside(os.path.normpath(os.path.join(Path(path).parent, text)), [entry]): return True
+    try: real = os.path.realpath(path, strict=True)
+    except OSError as error:
+        return error.errno == errno.ELOOP   # a dangling link that stays inside is not outside
+    return not _inside(real, [os.path.realpath(entry)])
+
+def _blob_id(data, length):
+    # The object id git gives these raw bytes: no filter, no line-ending conversion, nothing run.
+    digest = hashlib.sha1() if length == 40 else hashlib.sha256()
+    digest.update(b'blob %d\0' % len(data)); digest.update(data)
+    return digest.hexdigest()
+
+def _git(project, *args, stdin=None):
+    env = {k: v for k, v in os.environ.items() if k not in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')}
+    env.update(GIT_NO_LAZY_FETCH='1', GIT_NO_REPLACE_OBJECTS='1')
+    return subprocess.run(['git', '--no-optional-locks', *args], cwd=project, env=env, input=stdin, capture_output=True)
+
+def _committed_state(project, classified):
+    # Compare the commit at HEAD with the disk under the two skill folders. Uses neither status nor the index.
+    base = Path(os.path.abspath(project))
+    state = {'repository': False, 'head': False, 'uncommitted': [], 'ignored': [], 'changed': [],
+             'gitlinks': [], 'bmad_committed': False, 'failures': [], 'unreadable': []}
+    def failed(result):
+        state['failures'].append((result.stderr or result.stdout).decode(errors='replace').strip() or f'git exited {result.returncode}')
+    try:
+        inside = _git(base, 'rev-parse', '--is-inside-work-tree')
+    except OSError as error:
+        state['failures'].append(f'git could not be run: {error}'); return state
+    if inside.returncode or inside.stdout.strip() != b'true':
+        if b'not a git repository' in inside.stderr or (not inside.returncode and inside.stdout.strip() == b'false'): return state
+        failed(inside); return state
+    state['repository'] = True
+    if _git(base, 'rev-parse', '--verify', '-q', 'HEAD^{commit}').returncode: return state
+    state['head'] = True
+    commit = {}
+    for args in (('ls-tree', '-r', '-z', 'HEAD', '--', *SKILL_FOLDERS, '_bmad'), ('ls-tree', '-z', 'HEAD', '--', '.claude', '.agents')):
+        listed = _git(base, *args)
+        if listed.returncode: failed(listed); return state
+        for record in filter(None, listed.stdout.split(b'\0')):
+            meta, _, name = record.partition(b'\t')
+            mode, _kind, oid = meta.decode().split()
+            commit[os.fsdecode(name)] = (mode, oid)
+    state['gitlinks'] = sorted(path for path, (mode, _) in commit.items() if mode == '160000' and not path.startswith('_bmad'))
+    state['bmad_committed'] = any(path.startswith('_bmad/') and mode in ('100644', '100755') for path, (mode, _) in commit.items())
+    def under_gitlink(path):
+        return any(path == link or path.startswith(link + '/') for link in state['gitlinks'])
+    disk = {}
+    for folder in SKILL_FOLDERS:
+        if not (base/folder).is_dir(): continue
+        try:
+            for rel, kind in _walk_tree(base/folder):
+                if kind != 'git': disk[f'{folder}/{rel}'] = kind
+        except OSError as error:
+            state['unreadable'].append(f'{folder}: {error.strerror or error}')
+    loose = []
+    for path, kind in sorted(disk.items()):
+        if path not in commit:
+            loose.append(path); continue
+        mode, oid = commit[path]; full = base/path
+        try:
+            if kind == 'link':
+                why = None if mode == '120000' and _blob_id(os.fsencode(os.readlink(full)), len(oid)) == oid else \
+                    ('is a link on disk and a file in the commit' if mode != '120000' else 'link text differs from the commit')
+            elif mode not in ('100644', '100755'): why = 'is a file on disk and not in the commit'
+            elif bool(full.stat().st_mode & 0o100) != (mode == '100755'): why = 'executable bit differs from the commit'
+            else: why = None if _blob_id(full.read_bytes(), len(oid)) == oid else 'content differs from the commit'
+        except OSError as error:
+            state['unreadable'].append(f'{path}: {error.strerror or error}'); continue
+        if why: state['changed'].append({'path': path, 'why': why})
+    for path, (mode, _) in sorted(commit.items()):
+        if mode == '160000' or path in disk or cache_path(path): continue
+        if any(path.startswith(folder + '/') for folder in SKILL_FOLDERS):
+            state['changed'].append({'path': path, 'why': 'in the commit and missing on disk'})
+    askable = [path for path in loose if not under_gitlink(path)]
+    ignored = set()
+    if askable:
+        asked = _git(base, 'check-ignore', '--no-index', '-z', '--stdin', stdin=b''.join(os.fsencode(path) + b'\0' for path in askable))
+        if asked.returncode not in (0, 1): failed(asked)
+        else: ignored = {os.fsdecode(name) for name in asked.stdout.split(b'\0') if name}
+    state['ignored'] = sorted(ignored)
+    state['uncommitted'] = [path for path in loose if path not in ignored]
+    return state
+
+def skills_report(project, git=True):
+    # The whole report as a dictionary with complete lists. {'refused': reason} when the project cannot be judged.
+    project = Path(project).expanduser()
+    refused = skills_refusal(project)
+    if refused: return {'refused': refused}
+    base = Path(os.path.abspath(project))
+    report = {'project': str(base), 'inspection_errors': []}
+    try: classified = classify_skills(base)
+    except OSError as error:
+        classified = {folder: {'entries': {kind: [] for kind in KINDS}, 'occupied': []} for folder in SKILL_FOLDERS}
+        report['inspection_errors'].append(str(error))
+    report['folders'] = {folder: {'counts': {kind: len(names) for kind, names in data['entries'].items()}, **data}
+                         for folder, data in classified.items()}
+    report['marker'] = os.path.lexists(base/OWN_MARKER)
+    report['owns'] = project_owns_bmad(base, classified)
+    names = sorted({name for folder in SKILL_FOLDERS for found in classified[folder]['entries'].values() for name in found})
+    unpaired, differs, outside, repositories = [], [], [], []
+    for rel in ('.claude', '.agents', *SKILL_FOLDERS):
+        if os.path.lexists(base/rel/'.git'): repositories.append(f'{rel}/.git')
+    for name in names:
+        kinds = [_kind_of(classified, folder, name) for folder in SKILL_FOLDERS]
+        for index, folder in enumerate(SKILL_FOLDERS):
+            other = SKILL_FOLDERS[1-index]
+            if kinds[index] == 'real' and kinds[1-index] is None:
+                unpaired.append({'name': name, 'real_in': folder, 'missing_in': other,
+                                 'occupied': name in classified[other]['occupied']})
+            if kinds[index] not in ('real', 'obstruction') or not (base/folder/name).is_dir(): continue
+            if (base/folder/name).is_symlink(): continue
+            try:
+                for rel, kind in _walk_tree(base/folder/name):
+                    path = base/folder/name/rel
+                    if kind == 'git': repositories.append(f'{folder}/{name}/{rel}')
+                    elif kind == 'link' and kinds[index] == 'real' and _outside_link(base/folder/name, path):
+                        outside.append(f'{folder}/{name}/{rel}')
+            except OSError as error:
+                report['inspection_errors'].append(f'{folder}/{name}: {error.strerror or error}')
+        if kinds == ['real', 'real']:
+            try:
+                if _tree_signature(base/SKILL_FOLDERS[0]/name) != _tree_signature(base/SKILL_FOLDERS[1]/name): differs.append(name)
+            except OSError as error:
+                report['inspection_errors'].append(f'{name}: {error.strerror or error}')
+    report.update(unpaired=unpaired, differs=differs, nested_outside_links=sorted(outside))
+    state = _committed_state(base, classified) if git else None
+    if state:
+        repositories += state['gitlinks']; report['inspection_errors'] += state.pop('unreadable')
+    report['git'] = state; report['nested_repositories'] = sorted(set(repositories))
+    has = lambda kind: any(classified[folder]['entries'][kind] for folder in SKILL_FOLDERS)
+    found = {'no-bmad-skill': not any(n.startswith('bmad-') for f in SKILL_FOLDERS for n in classified[f]['entries']['real']),
+             'installer-link': has('installer-link'), 'in-project-absolute-link': has('in-project-absolute-link'),
+             'obstruction': has('obstruction'), 'unpaired': bool(unpaired), 'differs': bool(differs),
+             'nested-outside-link': bool(outside), 'nested-repository': bool(report['nested_repositories']),
+             'marker': report['marker'], 'inspection-failed': bool(report['inspection_errors'])}
+    if state:
+        found.update({'git-failed': bool(state['failures']),
+                      'not-a-repository': not state['repository'] and not state['failures'],
+                      'no-commit': state['repository'] and not state['head'] and not state['failures']})
+        if state['head']:
+            found.update({'uncommitted': bool(state['uncommitted']), 'ignored': bool(state['ignored']),
+                          'changed': bool(state['changed']), 'bmad-not-committed': not state['bmad_committed']})
+    report['reasons'] = [reason for reason in REASONS if found.get(reason)]
+    return report
+
+def _shown(items, limit=10):
+    items = sorted(items)
+    return ', '.join(items) if len(items) <= limit else f"{len(items)}: {', '.join(items[:limit])}, ..."
+
+def print_skills_report(report, out=print):
+    out(f"Skills in {report['project']}")
+    for folder, data in report['folders'].items():
+        out(f"  {folder}: " + ', '.join(f"{count} {kind}" for kind, count in data['counts'].items()))
+        for kind in KINDS[2:]:
+            if data['entries'][kind]: out(f"    {kind}: {_shown(data['entries'][kind])}")
+        if data['occupied']: out(f"    plain files (not skills): {_shown(data['occupied'])}")
+    for folder in SKILL_FOLDERS:
+        lone = [item for item in report['unpaired'] if item['real_in'] == folder]
+        if lone:
+            out(f"  unpaired, in {folder} and not in {lone[0]['missing_in']}: "
+                + _shown([item['name'] + (' (a plain file of that name is in the way)' if item['occupied'] else '') for item in lone]))
+    for label, key in (('real copies that differ', 'differs'), ('links inside a skill that point outside it', 'nested_outside_links'),
+                       ('repositories inside the skill folders', 'nested_repositories'), ('could not be read', 'inspection_errors')):
+        if report[key]: out(f"  {label}: {_shown(report[key])}")
+    if report['marker']: out(f"  an interrupted `skills own` left {OWN_MARKER}")
+    state = report['git']
+    if state:
+        if state['failures']: out('  git failed: ' + '; '.join(state['failures']))
+        elif not state['repository']: out('  not a git repository')
+        elif not state['head']: out('  the repository has no commit yet')
+        else:
+            for label, key in (('not committed', 'uncommitted'), ('ignored by git', 'ignored')):
+                if state[key]: out(f"  {label}: {_shown(state[key])}")
+            if state['changed']: out('  differs from the commit: ' + _shown([f"{c['path']} ({c['why']})" for c in state['changed']]))
+            if not state['bmad_committed']: out('  no file under _bmad is committed')
+    out('  result: ' + ('committed and complete' if not report['reasons'] else 'not ready (' + ', '.join(report['reasons']) + ')'))
+
+def skills_check(project):
+    report = skills_report(project)
+    if 'refused' in report:
+        print(f"skills check refused: {report['refused']}", flush=True); return 3
+    print_skills_report(report)
+    return 1 if report['reasons'] else 0
 
 def merge_hooks(path, command, writer, replace_bmad=False):
     doc = json.loads(read(path) or '{}')
@@ -380,6 +675,9 @@ events = {{ SessionStart = "SessionStart", Stop = "Stop" }}
 def init(project, writer, dev=None):
     project=Path(project).expanduser().resolve()
     if not project.is_dir(): raise ValueError(f'Project does not exist: {project}')
+    # A skill folder that is a link or blocked: link no skills there, and say so before anything is written.
+    blocked=skill_folder_block(project)
+    if blocked: print(f'{blocked} is a symlink or not a folder: no skills were linked in {project}',flush=True)
     legacy=legacy_configs(project) if not (project/'_bmad/config.toml').exists() else {}
     # Validate and preserve legacy values before adding a new central config.
     migrate_legacy(project,legacy,writer)
@@ -398,16 +696,23 @@ def init(project, writer, dev=None):
         if relative.as_posix().endswith('/manifest.yaml'):
             text=text.replace('  - claude-code','  - claude-code\n  - codex')
         writer.write(target,text)
-    for skill in (ROOT/'skills').iterdir():
-        if not (skill/'SKILL.md').is_file(): continue
-        # Through the install link when it names this checkout, so a later move only repoints it.
-        install=install_link()
-        stable=install/'skills'/skill.name if install.is_symlink() and install.resolve()==ROOT.resolve() else skill
-        own_link(project/'.claude/skills'/skill.name,stable,writer)
-        own_link(project/'.agents/skills'/skill.name,stable,writer)
-    # Expose project-specific Claude additions to Codex as well.
-    for skill in (project/'.claude/skills').iterdir():
-        if (skill/'SKILL.md').is_file(): writer.link(project/'.agents/skills'/skill.name,skill)
+    if blocked: pass
+    elif project_owns_bmad(project):
+        # The project's own set is complete: nothing of the workflow's is linked in, and nothing there
+        # is changed. A real Claude skill Codex cannot see gets a relative link, which can be committed.
+        for name in classify_skills(project)['.claude/skills']['entries']['real']:
+            writer.link_text(project/'.agents/skills'/name,f'../../.claude/skills/{name}')
+    else:
+        for skill in (ROOT/'skills').iterdir():
+            if not (skill/'SKILL.md').is_file(): continue
+            # Through the install link when it names this checkout, so a later move only repoints it.
+            install=install_link()
+            stable=install/'skills'/skill.name if install.is_symlink() and install.resolve()==ROOT.resolve() else skill
+            own_link(project/'.claude/skills'/skill.name,stable,writer)
+            own_link(project/'.agents/skills'/skill.name,stable,writer)
+        # Expose project-specific Claude additions to Codex as well.
+        for skill in (project/'.claude/skills').iterdir():
+            if (skill/'SKILL.md').is_file(): writer.link(project/'.agents/skills'/skill.name,skill)
     writer.write(project/'.bmad-loop/bmad_loop_hook.py',(ROOT/'relay.py').read_bytes())
     command='python3 '+shlex.quote(str(project/'.bmad-loop/bmad_loop_hook.py'))
     merge_hooks(project/'.claude/settings.json',command,writer,True)
@@ -513,7 +818,11 @@ def main():
     p.add_argument('--apply',action='store_true')
     p.add_argument('--dry-run',action='store_true')
     p.add_argument('--config')
+    p=sub.add_parser('skills');skills=p.add_subparsers(dest='action',required=True)
+    skills.add_parser('check').add_argument('project')
     args=parser.parse_args()
+    # Read-only: it returns before any writer exists, so it leaves no backup and prints no change count.
+    if args.command=='skills': return skills_check(args.project)
     if args.command=='worktree-cleanup':
         tail=['--apply'] if args.apply and not args.dry_run else ['--dry-run']
         if args.config:tail += ['--config',str(Path(args.config).resolve())]

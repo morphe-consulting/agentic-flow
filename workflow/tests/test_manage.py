@@ -437,4 +437,502 @@ class Portability(unittest.TestCase):
         found=subprocess.run(['git','grep','-l','-I','-F',home],cwd=SOURCE,capture_output=True,text=True).stdout.split()
         self.assertEqual(found,[])
 
+# ---- Story 0d1: `skills check` (read-only) and `init` in a project that owns its BMAD skills ----
+import contextlib
+import hashlib
+import io
+import stat
+import sys
+from unittest import mock
+
+def _snapshot(top):
+    # Names, kinds, modes, link texts and bytes of everything under top, following no link.
+    out={}
+    top=Path(top)
+    if not os.path.lexists(top): return out
+    for folder,dirs,files in os.walk(top):
+        for name in dirs+files:
+            path=Path(folder)/name;rel=path.relative_to(top).as_posix();st=os.lstat(path)
+            if stat.S_ISLNK(st.st_mode): out[rel]=('link',os.readlink(path))
+            elif stat.S_ISDIR(st.st_mode): out[rel]=('dir',)
+            else: out[rel]=('file',stat.S_IMODE(st.st_mode),hashlib.sha256(path.read_bytes()).hexdigest())
+    return out
+
+def _admin(gitdir):
+    # The git administrative area: every file's name, size and modification time, and the index bytes.
+    out={}
+    for folder,_,files in os.walk(gitdir):
+        for name in files:
+            path=Path(folder)/name;st=os.lstat(path)
+            out[path.relative_to(gitdir).as_posix()]=(st.st_size,st.st_mtime_ns)
+    for index in Path(gitdir).rglob('index'):
+        out['bytes:'+index.relative_to(gitdir).as_posix()]=hashlib.sha256(index.read_bytes()).hexdigest()
+    return out
+
+class SkillsCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.base=Path(os.path.realpath(self.tmp.name))
+        self.oldroot,self.oldhome=m.ROOT,m.HOME
+        m.ROOT=self.base/'wf';m.HOME=self.base/'home';m.HOME.mkdir()
+        (m.ROOT/'baseline/_bmad').mkdir(parents=True)
+        (m.ROOT/'baseline/_bmad/config.toml').write_text('[core]\nproject_name="executable-os"\n')
+        (m.ROOT/'relay.py').write_text('# relay\n')
+        for name in ('bmad-a','bmad-b','agentic-flow','executable-workflow'): self.skill(m.ROOT/'skills'/name)
+        self.project=self.base/'project with spaces';self.project.mkdir()
+        empty=self.base/'gitconfig';empty.write_text('')
+        env={'GIT_CONFIG_GLOBAL':str(empty),'GIT_CONFIG_SYSTEM':str(empty),'HOME':str(m.HOME),
+             'XDG_CONFIG_HOME':str(self.base/'xdg'),'GIT_AUTHOR_NAME':'t','GIT_AUTHOR_EMAIL':'t@example.invalid',
+             'GIT_COMMITTER_NAME':'t','GIT_COMMITTER_EMAIL':'t@example.invalid'}
+        self.env=mock.patch.dict(os.environ,env);self.env.start()
+        for name in ('GIT_DIR','GIT_WORK_TREE','GIT_INDEX_FILE'): os.environ.pop(name,None)
+    def tearDown(self):
+        self.env.stop();m.ROOT,m.HOME=self.oldroot,self.oldhome
+        for folder,dirs,_ in os.walk(self.base):
+            for name in dirs:
+                with contextlib.suppress(OSError): os.chmod(Path(folder)/name,0o755)
+        self.tmp.cleanup()
+    # fixtures
+    def skill(self,path,text='skill\n'):
+        path=Path(path);(path/'scripts').mkdir(parents=True);(path/'resources').mkdir()
+        (path/'SKILL.md').write_text(f'---\nname: {path.name}\n---\n{text}')
+        (path/'scripts/run.sh').write_text('#!/bin/sh\n');(path/'scripts/run.sh').chmod(0o755)
+        (path/'resources/r1.md').write_text('one\n')
+        return path
+    def real(self,folder,name,project=None,**kw): return self.skill((project or self.project)/folder/name,**kw)
+    def link(self,folder,name,text,project=None):
+        path=(project or self.project)/folder/name;path.parent.mkdir(parents=True,exist_ok=True);os.symlink(text,path);return path
+    def pair(self,name,real_in='.agents/skills',project=None):
+        other='.claude/skills' if real_in=='.agents/skills' else '.agents/skills'
+        return self.link(other,name,f'../../{real_in}/{name}',project)
+    def git(self,*args,cwd=None,check=True):
+        return subprocess.run(['git',*args],cwd=cwd or self.project,capture_output=True,text=True,check=check)
+    def commit(self,cwd=None,message='c'):
+        self.git('add','-A',cwd=cwd);self.git('commit','-q','-m',message,cwd=cwd)
+    def healthy(self,project=None,names=('bmad-a','bmad-b'),repo=True):
+        # The BMAD 7 layout: real entries in .agents/skills, a paired link for each in .claude/skills, _bmad committed.
+        project=project or self.project
+        for name in names: self.real('.agents/skills',name,project);self.pair(name,project=project)
+        (project/'_bmad').mkdir(exist_ok=True);(project/'_bmad/config.toml').write_text('[core]\n')
+        if repo: self.git('init','-q',cwd=project);self.commit(project)
+        return project
+    # the check, with the proof that it wrote nothing
+    def check(self,project=None,admin=None,expect=None):
+        project=Path(project or self.project)
+        admin=admin or ([project/'.git'] if (project/'.git').is_dir() else [])
+        tracked=next((p for p in project.rglob('SKILL.md') if not p.is_symlink()),None) if admin else None
+        if tracked: os.utime(tracked)   # stale stat data: a status-based check would rewrite the index here
+        before=(_snapshot(project),[_admin(a) for a in admin],os.path.lexists(m.ROOT/'backups'))
+        report=m.skills_report(project)
+        out=io.StringIO()
+        with contextlib.redirect_stdout(out): code=m.skills_check(project)
+        self.assertEqual(before,(_snapshot(project),[_admin(a) for a in admin],os.path.lexists(m.ROOT/'backups')))
+        self.assertNotIn('"changes"',out.getvalue())
+        self.output=out.getvalue()
+        if 'refused' in report: self.assertEqual(code,3)
+        else: self.assertEqual(code,1 if report['reasons'] else 0)
+        if expect is not None: self.assertEqual(report.get('reasons'),expect,self.output)
+        return report
+    def reasons(self,*codes,**kw):
+        report=self.check(**kw)
+        for code in codes: self.assertIn(code,report['reasons'],self.output)
+        return report
+
+class SkillsRefusals(SkillsCase):
+    def test_not_a_folder_home_and_install_root_are_refused(self):
+        for target in (self.base/'missing',m.HOME,m.ROOT,m.ROOT/'skills'):
+            self.assertIn('refused',self.check(target))
+        alias=self.base/'home-alias';alias.symlink_to(m.HOME,target_is_directory=True)
+        self.assertIn('refused',self.check(alias))
+        former=self.base/'former';(former/'inside').mkdir(parents=True)
+        (m.HOME/'.local/state/agentic-flow').mkdir(parents=True)
+        (m.HOME/'.local/state/agentic-flow/install-roots.json').write_text(json.dumps([str(former)]))
+        self.assertIn('refused',self.check(former/'inside'))
+    def test_each_skill_folder_as_a_link_a_dangling_link_or_a_file_is_refused(self):
+        for rel in m.SKILL_PARENTS:
+            for state in ('link','dangling','file'):
+                project=self.base/f'p-{rel.replace("/","-")}-{state}';project.mkdir()
+                path=project/rel;path.parent.mkdir(parents=True,exist_ok=True)
+                if state=='file': path.write_text('x')
+                else:
+                    target=self.base/f't-{project.name}'
+                    if state=='link': target.mkdir()
+                    path.symlink_to(target,target_is_directory=True)
+                report=self.check(project)
+                self.assertIn(rel,report['refused'],(rel,state))
+    def test_a_refusal_prints_one_reason_and_no_report(self):
+        self.check(self.base/'missing')
+        self.assertEqual(len(self.output.strip().splitlines()),1);self.assertNotIn('Skills in',self.output)
+
+class SkillsClassification(SkillsCase):
+    def test_every_kind_of_entry(self):
+        P=self.project;c='.claude/skills';a='.agents/skills'
+        install=m.HOME/'.local/share/agentic-flow';install.parent.mkdir(parents=True);install.symlink_to(m.ROOT,target_is_directory=True)
+        former=self.base/'gone-checkout'
+        (m.HOME/'.local/state/agentic-flow').mkdir(parents=True)
+        (m.HOME/'.local/state/agentic-flow/install-roots.json').write_text(json.dumps([str(former)]))
+        self.real(a,'bmad-a');self.pair('bmad-a')                                   # real + paired
+        self.real(a,'round');self.link(c,'round',f'../../../{P.name}/{a}/round')     # leaves the project and returns
+        self.real(a,'third');(P/'via').mkdir();os.symlink(str(P/a/'third'),P/'via/third')
+        self.link(c,'third','../../via/third')                                       # through a third folder
+        self.link(a,'chain',str(self.base/'elsewhere'));self.link(c,'chain',f'../../{a}/chain')  # twin is a link
+        self.link(c,'i-stable',str(install/'skills/bmad-a'))
+        self.link(c,'i-former',str(former/'skills/x'))
+        self.link(c,'i-dangling',str(m.ROOT/'skills/nope'))
+        self.link(c,'i-relative',os.path.relpath(m.ROOT/'skills/bmad-a',P/c))
+        self.real(c,'mine');self.link(a,'mine',str(P/c/'mine'))                      # what manage.py:410 makes
+        self.link(a,'othername',str(P/c/'mine'))
+        self.link(c,'foreign',str(self.base/'elsewhere'))
+        self.link(c,'dangling','../nowhere')
+        self.link(c,'cycle','cycle')
+        (P/c/'nodoc').mkdir()
+        (P/c/'linkdoc').mkdir();os.symlink('../mine/SKILL.md',P/c/'linkdoc/SKILL.md')
+        self.link(c,'escape',str(m.ROOT)+'/../owner/skills/y')                       # .. out of a root
+        via=self.base/'custom';via.symlink_to(m.ROOT/'skills',target_is_directory=True)
+        self.link(c,'indirect',str(via/'bmad-a'))                                    # reaches the same skill another way
+        (P/c/'README.md').write_text('notes\n');(P/c/'.DS_Store').write_text('x');(P/c/'__pycache__').mkdir()
+        (P/m.OWN_MARKER).write_text('[]')
+        report=self.check()
+        got={f:{n:k for k,names in report['folders'][f]['entries'].items() for n in names} for f in m.SKILL_FOLDERS}
+        self.assertEqual(got[c],{'bmad-a':'paired','round':'obstruction','third':'obstruction','chain':'obstruction',
+            'i-stable':'installer-link','i-former':'installer-link','i-dangling':'installer-link','i-relative':'installer-link',
+            'mine':'real','foreign':'obstruction','dangling':'obstruction','cycle':'obstruction','nodoc':'obstruction',
+            'linkdoc':'obstruction','escape':'obstruction','indirect':'obstruction'})
+        self.assertEqual(got[a],{'bmad-a':'real','round':'real','third':'real','chain':'obstruction',
+            'mine':'in-project-absolute-link','othername':'obstruction'})
+        self.assertEqual(report['folders'][c]['occupied'],['README.md'])
+        self.assertEqual(report['folders'][c]['counts']['installer-link'],4)
+        self.assertTrue(report['marker'])
+    def test_lists_are_complete_in_the_report_and_shortened_only_in_print(self):
+        for i in range(12): self.link('.claude/skills',f'bmad-n{i:02d}',str(m.ROOT/'skills/bmad-a'))
+        report=self.check()
+        self.assertEqual(len(report['folders']['.claude/skills']['entries']['installer-link']),12)
+        self.assertIn('installer-link: 12: bmad-n00, bmad-n01',self.output);self.assertNotIn('bmad-n10',self.output)
+        self.assertIn('bmad-n09, ...',self.output)
+    def test_real_copies_that_differ_are_named_by_what_differs(self):
+        changes={'same':None,'bytes':lambda p:(p/'resources/r1.md').write_text('two\n'),
+                 'fileset':lambda p:(p/'extra.md').write_text('x'),'mode':lambda p:(p/'scripts/run.sh').chmod(0o644),
+                 'linktext':lambda p:(os.remove(p/'ln'),os.symlink('resources',p/'ln'))}
+        for name,change in changes.items():
+            for folder in m.SKILL_FOLDERS:
+                path=self.real(folder,'bmad-'+name);os.symlink('scripts',path/'ln')
+                (path/'__pycache__').mkdir();(path/'__pycache__/x.pyc').write_text(folder)   # caches never count
+            if change: change(self.project/'.agents/skills'/('bmad-'+name))
+        report=self.reasons('differs')
+        self.assertEqual(report['differs'],['bmad-bytes','bmad-fileset','bmad-linktext','bmad-mode'])
+    def test_links_inside_a_skill_that_point_outside_it(self):
+        top=self.healthy(names=('bmad-a',),repo=False)/'.agents/skills/bmad-a'
+        (self.base/'secret').mkdir()
+        os.symlink('resources/r1.md',top/'inside')                       # stays inside: fine
+        os.symlink('resources/missing',top/'dangling-inside')            # dangling, inside: fine
+        os.symlink(str(top/'SKILL.md'),top/'absolute')                   # absolute, even to itself
+        os.symlink('../../../../secret',top/'lexical')
+        os.symlink('.',top/'d');os.symlink('d/../../../../../secret',top/'resolved')   # inside by its text only
+        os.symlink('loop',top/'loop')
+        report=self.reasons('nested-outside-link')
+        self.assertEqual(report['nested_outside_links'],[f'.agents/skills/bmad-a/{n}' for n in ('absolute','lexical','loop','resolved')])
+
+class SkillsCommitted(SkillsCase):
+    S='.agents/skills/bmad-a'
+    def paths(self,report,key): return report['git'][key]
+    def changed(self,report): return [c['path'] for c in report['git']['changed']]
+    def test_healthy_project_passes_also_with_caches_and_a_committed_readme(self):
+        P=self.healthy()
+        (P/'.claude/skills/README.md').write_text('notes\n');self.commit()
+        (P/self.S/'__pycache__').mkdir();(P/self.S/'__pycache__/x.pyc').write_text('x')
+        (P/'.agents/skills/__pycache__').mkdir();(P/'.agents/skills/.DS_Store').write_text('x');(P/self.S/'.DS_Store').write_text('x')
+        self.check(expect=[])
+        (P/'.gitignore').write_text('__pycache__/\n');self.check(expect=[])
+        self.assertIn('committed and complete',self.output)
+    def test_python_and_git_agree_on_the_raw_object_id(self):
+        P=self.healthy();f=P/self.S/'SKILL.md'
+        self.assertEqual(m._blob_id(f.read_bytes(),40),self.git('hash-object','--no-filters','--',str(f)).stdout.strip())
+    def test_committed_link_fixed_only_on_disk(self):
+        P=self.project;self.real('.agents/skills','bmad-a');self.link('.claude/skills','bmad-a',str(P/self.S))
+        (P/'_bmad').mkdir();(P/'_bmad/c').write_text('c');self.git('init','-q');self.commit()
+        os.remove(P/'.claude/skills/bmad-a');self.pair('bmad-a')
+        self.assertEqual(self.changed(self.check(expect=['changed'])),['.claude/skills/bmad-a'])
+    def test_committed_installer_link_removed_only_on_disk(self):
+        P=self.healthy(repo=False);self.link('.claude/skills','agentic-flow',str(m.ROOT/'skills/agentic-flow'))
+        self.git('init','-q');self.commit();os.remove(P/'.claude/skills/agentic-flow')
+        self.assertEqual(self.changed(self.check(expect=['changed'])),['.claude/skills/agentic-flow'])
+    def test_committed_link_replaced_by_a_regular_file(self):
+        P=self.healthy();os.symlink('resources/r1.md',P/self.S/'ln');self.commit()
+        os.remove(P/self.S/'ln');(P/self.S/'ln').write_text('resources/r1.md')
+        self.assertEqual(self.changed(self.check(expect=['changed'])),[self.S+'/ln'])
+    def test_edited_file_also_when_git_is_told_to_assume_it_unchanged(self):
+        P=self.healthy();f=P/self.S/'SKILL.md';f.write_text('edited\n')
+        self.assertEqual(self.changed(self.check(expect=['changed'])),[self.S+'/SKILL.md'])
+        self.git('update-index','--assume-unchanged',self.S+'/SKILL.md')
+        self.assertEqual(self.git('status','--porcelain').stdout,'')
+        self.assertEqual(self.changed(self.check(expect=['changed'])),[self.S+'/SKILL.md'])
+    def test_resource_deleted_under_skip_worktree(self):
+        P=self.healthy();self.git('update-index','--skip-worktree',self.S+'/resources/r1.md');os.remove(P/self.S/'resources/r1.md')
+        self.assertEqual(self.git('status','--porcelain').stdout,'')
+        self.assertEqual(self.changed(self.check(expect=['changed'])),[self.S+'/resources/r1.md'])
+    def test_lost_executable_bit_with_file_mode_tracking_off(self):
+        P=self.healthy();self.git('config','core.fileMode','false');(P/self.S/'scripts/run.sh').chmod(0o644)
+        self.assertEqual(self.git('status','--porcelain').stdout,'')
+        self.assertEqual(self.changed(self.check(expect=['changed'])),[self.S+'/scripts/run.sh'])
+    def test_line_endings_are_compared_as_raw_bytes(self):
+        P=self.healthy(repo=False);(P/self.S/'crlf.md').write_bytes(b'x\r\ny\r\n')
+        self.git('init','-q');self.commit();self.git('config','core.autocrlf','true')
+        self.check(expect=[])                                    # committed with CRLF, unchanged
+        (P/self.S/'SKILL.md').write_bytes((P/self.S/'SKILL.md').read_bytes().replace(b'\n',b'\r\n'))
+        self.assertEqual(self.git('hash-object','--',self.S+'/SKILL.md').stdout.strip(),      # git's filtered id still matches
+                         self.git('rev-parse','HEAD:'+self.S+'/SKILL.md').stdout.strip())
+        self.assertEqual(self.changed(self.check(expect=['changed'])),[self.S+'/SKILL.md'])
+    def test_a_configured_clean_filter_is_never_run(self):
+        P=self.healthy();sentinel=self.base/'FILTER-RAN'
+        (P/'.gitattributes').write_text('*.md filter=boom\n')
+        self.git('config','filter.boom.clean',f"sh -c 'touch {shlex.quote(str(sentinel))}; cat'")
+        self.git('hash-object','--',self.S+'/SKILL.md');self.assertTrue(sentinel.exists());sentinel.unlink()   # the control
+        self.check(expect=[]);self.assertFalse(sentinel.exists())
+    def test_staged_but_uncommitted_skill(self):
+        P=self.healthy();self.real('.agents/skills','bmad-new');self.pair('bmad-new');self.git('add','-A')
+        report=self.check(expect=['uncommitted'])
+        self.assertIn('.claude/skills/bmad-new',self.paths(report,'uncommitted'))
+        self.assertIn('.agents/skills/bmad-new/SKILL.md',self.paths(report,'uncommitted'))
+    def test_ignored_files_are_listed_one_by_one_staged_or_not(self):
+        P=self.project;(P/'.gitignore').write_text('resources/\n')
+        self.healthy(names=('bmad-a',));(P/self.S/'resources/r2.md').write_text('2');(P/self.S/'resources/deep').mkdir()
+        (P/self.S/'resources/deep/r3.md').write_text('3')
+        want=[self.S+'/resources/'+n for n in ('deep/r3.md','r1.md','r2.md')]
+        self.assertEqual(self.paths(self.check(expect=['ignored']),'ignored'),want)
+        self.git('add','-f',self.S+'/resources/r2.md')
+        self.assertEqual(self.paths(self.check(expect=['ignored']),'ignored'),want)
+    def test_rule_matching_only_a_paired_link(self):
+        P=self.project;(P/'.gitignore').write_text('.claude/skills/bmad-a\n');self.healthy(names=('bmad-a',))
+        self.assertEqual(self.paths(self.check(expect=['ignored']),'ignored'),['.claude/skills/bmad-a'])
+    def test_untracked_file_no_rule_matches_and_a_name_with_a_space(self):
+        P=self.healthy();(P/self.S/'new file.md').write_text('x')
+        self.assertEqual(self.paths(self.check(expect=['uncommitted']),'uncommitted'),[self.S+'/new file.md'])
+        self.commit();self.check(expect=[])
+    def test_skill_folder_that_is_a_submodule(self):
+        inner=self.base/'inner';self.real('.','bmad-a',inner);self.git('init','-q',cwd=inner);self.commit(inner)
+        P=self.project;(P/'.agents').mkdir();self.git('clone','-q',str(inner),str(P/'.agents/skills'))
+        self.pair('bmad-a');(P/'_bmad').mkdir();(P/'_bmad/c').write_text('c');self.git('init','-q');self.commit()
+        self.assertIn('160000',self.git('ls-tree','HEAD','.agents/').stdout)
+        report=self.reasons('nested-repository')
+        self.assertNotIn('git-failed',report['reasons']);self.assertIn('.agents/skills',report['nested_repositories'])
+    def test_parent_folder_committed_as_a_submodule_with_nothing_checked_out(self):
+        inner=self.base/'inner';self.real('.','bmad-a',inner);self.git('init','-q',cwd=inner);self.commit(inner)
+        oid=self.git('rev-parse','HEAD',cwd=inner).stdout.strip()
+        for parent in ('.agents','.claude'):
+            P=self.base/('gl-'+parent);P.mkdir();(P/'_bmad').mkdir();(P/'_bmad/c').write_text('c')
+            self.git('init','-q',cwd=P);self.commit(P)
+            self.git('update-index','--add','--cacheinfo',f'160000,{oid},{parent}',cwd=P);self.git('commit','-q','-m','link',cwd=P)
+            report=self.check(P);self.assertIn('nested-repository',report['reasons']);self.assertEqual(report['nested_repositories'],[parent])
+    def test_bmad_holding_only_a_submodule_is_not_committed(self):
+        inner=self.base/'inner';(inner).mkdir();(inner/'f').write_text('x');self.git('init','-q',cwd=inner);self.commit(inner)
+        P=self.healthy(repo=False);shutil.rmtree(P/'_bmad');self.git('init','-q');self.commit()
+        oid=self.git('rev-parse','HEAD',cwd=inner).stdout.strip()
+        self.git('update-index','--add','--cacheinfo',f'160000,{oid},_bmad');self.git('commit','-q','-m','link')
+        self.check(expect=['bmad-not-committed'])
+    def test_subfolder_project_beside_a_sibling_and_under_a_root_with_the_same_paths(self):
+        repo=self.base/'repo';one=repo/'one';two=repo/'two';one.mkdir(parents=True);two.mkdir()
+        self.healthy(one,repo=False);self.healthy(two,repo=False)
+        self.real('.agents/skills','bmad-a',repo,text='the root has other content\n')
+        self.git('init','-q',cwd=repo);self.commit(repo)
+        shutil.rmtree(one/'_bmad');self.commit(repo);(one/'_bmad').mkdir()
+        (two/self.S/'loose.md').write_text('x');(two/'_bmad/config.toml').write_text('edited\n')
+        self.assertEqual(self.check(one,admin=[repo/'.git'])['reasons'],['bmad-not-committed'])
+        report=self.check(two,admin=[repo/'.git'])
+        self.assertEqual(report['reasons'],['uncommitted']);self.assertEqual(report['git']['uncommitted'],[self.S+'/loose.md'])
+    def test_linked_worktree_is_judged_by_its_own_commit(self):
+        P=self.project;(P/'README').write_text('x');self.git('init','-q');self.commit()
+        self.git('branch','bare');self.healthy(repo=False);self.commit()
+        tree=self.base/'tree';self.git('worktree','add','-q',str(tree),'bare')
+        self.check(expect=[])
+        report=self.check(tree,admin=[P/'.git'])
+        self.assertEqual(report['reasons'],['no-bmad-skill','bmad-not-committed'])
+    def test_unreadable_file_and_unlistable_folder(self):
+        P=self.healthy();real_read=Path.read_bytes;real_scan=os.scandir
+        def read(path):
+            if path.name=='r1.md': raise PermissionError(13,'Permission denied')
+            return real_read(path)
+        with mock.patch.object(Path,'read_bytes',read): report=m.skills_report(P)
+        self.assertEqual(report['reasons'],['inspection-failed'])
+        def scan(path):
+            if str(path).endswith('resources'): raise PermissionError(13,'Permission denied')
+            return real_scan(path)
+        with mock.patch.object(m.os,'scandir',scan): report=m.skills_report(P)
+        self.assertIn('inspection-failed',report['reasons'])
+    def test_git_missing_or_failing(self):
+        P=self.healthy()
+        with mock.patch.dict(os.environ,{'PATH':str(self.base/'nowhere')}): self.assertEqual(self.check(admin=[])['reasons'],['git-failed'])
+        (P/'.git/HEAD').write_text('garbage\n')
+        report=m.skills_report(P);self.assertTrue({'git-failed','not-a-repository'}&set(report['reasons']),report['reasons'])
+
+class SkillsReasons(SkillsCase):
+    def test_no_bmad_skill_and_only_a_non_bmad_skill(self):
+        self.git('init','-q');(self.project/'_bmad').mkdir();(self.project/'_bmad/c').write_text('c');self.commit()
+        self.check(expect=['no-bmad-skill'])
+        self.real('.agents/skills','mine');self.pair('mine');self.commit();self.check(expect=['no-bmad-skill'])
+    def test_project_as_base_init_leaves_it(self):
+        for folder in m.SKILL_FOLDERS:
+            for skill in (m.ROOT/'skills').iterdir(): self.link(folder,skill.name,str(skill))
+        self.reasons('installer-link','no-bmad-skill')
+    def test_real_skills_in_claude_only_committed(self):
+        self.real('.claude/skills','bmad-a');(self.project/'_bmad').mkdir();(self.project/'_bmad/c').write_text('c')
+        self.git('init','-q');self.commit()
+        report=self.check(expect=['unpaired'])
+        self.assertEqual(report['unpaired'],[{'name':'bmad-a','real_in':'.claude/skills','missing_in':'.agents/skills','occupied':False}])
+    def test_unpaired_with_a_plain_file_in_the_way(self):
+        self.healthy(repo=False);os.remove(self.project/'.claude/skills/bmad-b');(self.project/'.claude/skills/bmad-b').write_text('x')
+        report=self.reasons('unpaired');self.assertTrue(report['unpaired'][0]['occupied']);self.assertIn('in the way',self.output)
+    def test_real_opposite_an_installer_link(self):
+        self.healthy(repo=False);os.remove(self.project/'.claude/skills/bmad-a');self.link('.claude/skills','bmad-a',str(m.ROOT/'skills/bmad-a'))
+        report=self.reasons('installer-link');self.assertNotIn('unpaired',report['reasons'])
+    def test_in_project_absolute_link_and_obstruction(self):
+        self.healthy(repo=False);self.real('.claude/skills','mine');self.link('.agents/skills','mine',str(self.project/'.claude/skills/mine'))
+        self.link('.claude/skills','odd',str(self.base/'elsewhere'))
+        self.reasons('in-project-absolute-link','obstruction')
+    def test_nested_repository_inside_a_skill(self):
+        self.healthy(repo=False);self.git('init','-q',cwd=self.project/'.agents/skills/bmad-a')
+        report=self.reasons('nested-repository');self.assertEqual(report['nested_repositories'],['.agents/skills/bmad-a/.git'])
+    def test_marker(self):
+        self.healthy();(self.project/m.OWN_MARKER).write_text('[]');self.reasons('marker')
+    def test_not_a_repository_and_no_commit(self):
+        self.healthy(repo=False);self.check(expect=['not-a-repository'])
+        self.git('init','-q');self.check(expect=['no-commit'])
+    def test_bmad_absent_and_present_but_not_committed(self):
+        P=self.healthy();shutil.rmtree(P/'_bmad');self.commit();self.check(expect=['bmad-not-committed'])
+        (P/'_bmad').mkdir();(P/'_bmad/c').write_text('c');self.check(expect=['bmad-not-committed'])
+    def test_committed_real_skill_named_agentic_flow_is_the_projects_own(self):
+        self.healthy(names=('bmad-a','agentic-flow'));self.check(expect=[])
+
+class SkillsInit(SkillsCase):
+    def entries(self,project=None):
+        project=project or self.project;out={}
+        for folder in m.SKILL_FOLDERS:
+            here=project/folder
+            out[folder]={p.name:(os.readlink(p) if p.is_symlink() else 'DIR') for p in sorted(here.iterdir())} if here.is_dir() and not here.is_symlink() else None
+        return out
+    def init(self,project=None):
+        out=io.StringIO()
+        with contextlib.redirect_stdout(out): w=m.Writer();m.init(project or self.project,w)
+        return out.getvalue(),w
+    def twice(self,project=None):
+        project=project or self.project;before={f:_snapshot(project/f) for f in m.SKILL_FOLDERS}
+        self.init(project);after={f:_snapshot(project/f) for f in m.SKILL_FOLDERS}
+        _,second=self.init(project);self.assertEqual(second.changes,[])
+        for folder in m.SKILL_FOLDERS:   # everything that was there is as it was
+            self.assertEqual({k:v for k,v in after[folder].items() if k in before[folder]},before[folder])
+        return {f:sorted(set(after[f])-set(before[f])) for f in m.SKILL_FOLDERS}
+    def test_owning_project_with_real_skills_in_claude_only(self):
+        self.real('.claude/skills','bmad-a');self.real('.claude/skills','bmad-mine');self.real('.claude/skills','deploy')
+        self.assertEqual(self.twice(),{'.claude/skills':[],'.agents/skills':['bmad-a','bmad-mine','deploy']})
+        self.assertEqual(self.entries()['.agents/skills'],{n:f'../../.claude/skills/{n}' for n in ('bmad-a','bmad-mine','deploy')})
+        self.assertEqual(m.classify_skills(self.project)['.agents/skills']['entries']['paired'],['bmad-a','bmad-mine','deploy'])
+    def test_owning_project_in_the_bmad_7_layout_and_with_agents_only(self):
+        self.healthy(repo=False);self.assertEqual(self.twice(),{'.claude/skills':[],'.agents/skills':[]})
+        other=self.base/'agents-only';other.mkdir();self.real('.agents/skills','bmad-a',other)
+        self.assertEqual(self.twice(other),{'.claude/skills':[],'.agents/skills':[]})
+        self.assertFalse((other/'.claude/skills').exists())
+    def test_marker_alone_makes_the_project_owning(self):
+        (self.project/'.agents/skills').mkdir(parents=True);(self.project/m.OWN_MARKER).write_text('[]')
+        self.assertEqual(self.twice(),{'.claude/skills':[],'.agents/skills':[]})
+    def test_owning_project_keeps_old_links_obstructions_and_occupied_names(self):
+        c='.claude/skills';a='.agents/skills'
+        self.real(c,'bmad-a');self.real(c,'held');(self.project/a).mkdir(parents=True);(self.project/a/'held').write_text('mine')
+        self.link(c,'bmad-old',str(m.ROOT/'skills/bmad-b'));self.link(c,'foreign',str(self.base/'elsewhere'));(self.project/a/'nodoc').mkdir()
+        self.assertEqual(self.twice(),{c:[],a:['bmad-a']})
+        self.assertEqual((self.project/a/'held').read_text(),'mine')
+    def test_owning_project_keeps_a_direct_link_to_a_moved_checkout(self):
+        old=self.base/'old-checkout'
+        link=m.HOME/'.local/share/executable-workflow';link.parent.mkdir(parents=True);link.symlink_to(old,target_is_directory=True)
+        self.real('.claude/skills','bmad-a');stale=self.link('.claude/skills','bmad-b',str(old/'skills/bmad-b'))
+        m.globals_setup(m.Writer());self.twice()
+        self.assertEqual(os.readlink(stale),str(old/'skills/bmad-b'))
+        self.assertEqual(m.classify_skills(self.project)['.claude/skills']['entries']['installer-link'],['bmad-b'])
+    def test_linked_or_blocked_skill_folder_gets_no_skills(self):
+        for rel in m.SKILL_PARENTS:
+            for state in ('link','dangling','file'):
+                for owning in (True,False):
+                    project=self.base/f'k8a-{rel.replace("/","-")}-{state}-{owning}';project.mkdir()
+                    sentinel=self.base/('sentinel-'+project.name)
+                    free='.agents/skills' if rel.startswith('.claude') else '.claude/skills'
+                    if owning: self.real(free,'bmad-own',project)
+                    path=project/rel;path.parent.mkdir(parents=True,exist_ok=True)
+                    if state=='file': path.write_text('x')
+                    else:
+                        if state=='link': (sentinel/'skills').mkdir(parents=True);(sentinel/'keep').write_text('k')
+                        path.symlink_to(sentinel,target_is_directory=True)
+                    before=({f:_snapshot(project/f) for f in m.SKILL_FOLDERS},_snapshot(sentinel))
+                    out=io.StringIO();raised=None
+                    with contextlib.redirect_stdout(out):
+                        try: m.init(project,m.Writer())
+                        except Exception as error: raised=error
+                    case=(rel,state,owning)
+                    self.assertEqual(out.getvalue().splitlines()[0],f'{rel} is a symlink or not a folder: no skills were linked in {project}',case)
+                    self.assertEqual(raised is not None,rel=='.claude' and state!='link',(case,raised))   # the settings write, as before
+                    after=({f:_snapshot(project/f) for f in m.SKILL_FOLDERS},_snapshot(sentinel))
+                    if rel=='.claude' and state=='link':   # settings still go through a linked .claude (D12)
+                        self.assertEqual(set(after[1])-set(before[1]),{'settings.json'},case);after[1].pop('settings.json')
+                    self.assertEqual(before,after,case)
+    def expected(self,mapping,**places):
+        return {f:{n:(t.format(**places) if t!='DIR' else t) for n,t in names.items()} for f,names in mapping.items()}
+    WF=('agentic-flow','bmad-a','bmad-b','executable-workflow')
+    def test_non_owning_project_gets_what_the_base_revision_gives(self):
+        places={'root':str(m.ROOT),'install':str(m.HOME/'.local/share/agentic-flow'),'project':str(self.project.resolve())}
+        direct={f:{n:'{root}/skills/'+n for n in self.WF} for f in m.SKILL_FOLDERS}
+        self.init();self.assertEqual(self.entries(),self.expected(direct,**places))
+        mine=self.base/'with-mine';mine.mkdir();self.real('.claude/skills','mine',mine);self.init(mine)
+        want={f:dict(v) for f,v in direct.items()};want['.claude/skills']['mine']='DIR';want['.agents/skills']['mine']='{project}/.claude/skills/mine'
+        self.assertEqual(self.entries(mine),self.expected(want,root=str(m.ROOT),project=str(mine.resolve())))
+        clash=self.base/'clash';clash.mkdir();self.real('.claude/skills','agentic-flow',clash);self.init(clash)
+        want={f:dict(v) for f,v in direct.items()};want['.claude/skills']['agentic-flow']='DIR'
+        self.assertEqual(self.entries(clash),self.expected(want,**places))
+        m.globals_setup(m.Writer());stable=self.base/'after-setup';stable.mkdir();self.init(stable)
+        self.assertEqual(self.entries(stable),self.expected({f:{n:'{install}/skills/'+n for n in self.WF} for f in m.SKILL_FOLDERS},**places))
+        _,again=self.init(stable);self.assertEqual(again.changes,[])
+
+class SkillsThroughAfp(SkillsCase):
+    AFP=SOURCE.parent/'setup/afp.py'
+    def afp(self,*args,python=(),packages=True):
+        env=dict(os.environ,AGENTIC_FLOW_CONFIG=str(self.base/'afp-config.json'))
+        if packages:
+            import tomlkit,yaml
+            env['PYTHONPATH']=os.pathsep.join({str(Path(mod.__file__).parents[1]) for mod in (tomlkit,yaml)})
+        else: env.pop('PYTHONPATH',None)
+        return subprocess.run([sys.executable,*python,str(self.AFP),'workflow',*args],capture_output=True,text=True,env=env)
+    def copy_skills(self):
+        # The real workflow runs here, so the project's skills are real copies made by hand.
+        for name in ('bmad-a',): self.real('.agents/skills',name);self.pair(name)
+        (self.project/'_bmad').mkdir();(self.project/'_bmad/c').write_text('c');self.git('init','-q');self.commit()
+    def test_exit_codes_pass_through_in_both_argument_forms(self):
+        self.copy_skills()
+        for form in (('skills','check'),('--','skills','check')):
+            ok=self.afp(*form,str(self.project));self.assertEqual(ok.returncode,0,ok.stdout+ok.stderr)
+            self.assertIn('committed and complete',ok.stdout);self.assertNotIn('"changes"',ok.stdout)
+        (self.project/'.agents/skills/bmad-a/new.md').write_text('x')
+        self.assertEqual(self.afp('skills','check',str(self.project)).returncode,1)
+        refused=self.afp('skills','check',str(self.base/'missing'));self.assertEqual(refused.returncode,3,refused.stdout+refused.stderr)
+        self.assertIn('skills check PROJECT',self.afp().stdout)
+    def test_missing_packages_message(self):
+        r=self.afp('skills','check',str(self.project),python=('-S',),packages=False)
+        self.assertEqual(r.returncode,1);self.assertIn('Python packages missing',r.stdout);self.assertNotIn('Traceback',r.stdout+r.stderr)
+    def test_earlier_checkout_has_no_skills_command(self):
+        earlier=self.base/'earlier';earlier.mkdir();ran=self.base/'STUB-RAN'
+        (earlier/'manage.py').write_text(f'open({str(ran)!r},"w").close()\n')
+        share=m.HOME/'.local/share/executable-workflow';share.parent.mkdir(parents=True);share.symlink_to(earlier,target_is_directory=True)
+        for form in (('skills','check'),('--','skills','check')):
+            for options in ({},{'python':('-S',),'packages':False}):
+                r=self.afp(*form,str(self.project),**options)
+                self.assertEqual(r.returncode,1,r.stdout+r.stderr);self.assertIn('has no skills command',r.stdout)
+                self.assertIn('afp workflow switch',r.stdout);self.assertNotIn('Python packages missing',r.stdout)
+        self.assertFalse(ran.exists())
+
+class SkillsDocuments(unittest.TestCase):
+    def test_readmes_describe_the_check_and_what_init_leaves_alone(self):
+        flat=lambda path:' '.join(path.read_text().split())
+        for text in (flat(SOURCE/'README.md'),flat(SOURCE.parent/'README.md')):
+            self.assertIn('skills check',text)
+            for code in ('exit 0','exit 1','exit 3'): self.assertIn(code,text)
+        workflow=flat(SOURCE/'README.md')
+        self.assertIn('adds no workflow skill to a project that has its own BMAD skills',workflow)
+        self.assertIn('no longer repoints',workflow);self.assertIn('links no skills where a skill folder is a symlink',workflow)
+        self.assertIn('\n145. ',(SOURCE.parent/'DECISIONS-2026-12-16.md').read_text())
+
+
 if __name__=='__main__':unittest.main()
