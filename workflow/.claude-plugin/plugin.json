@@ -1,0 +1,21 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "agentic-flow",
+  "displayName": "agentic-flow",
+  "description": "The agentic-flow development workflow for cloud sessions: points the session at POLICY.md at start, asks decisions through the question prompt, relays bmad-loop events, ships the shared BMAD skills and subagents, and installs the workflow commands (init, loop, independent review).",
+  "author": {
+    "name": "Morphe Consulting LLC",
+    "url": "https://morphe.io"
+  },
+  "repository": "https://github.com/morphe-consulting/agentic-flow",
+  "license": "MIT",
+  "keywords": [
+    "agentic-flow",
+    "bmad",
+    "workflow",
+    "review",
+    "codex",
+    "tdd",
+    "policy"
+  ]
+}

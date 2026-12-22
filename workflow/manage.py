@@ -1,0 +1,535 @@
+#!/usr/bin/env python3
+"""Idempotent, local-only Executable workflow provisioning, with file backups."""
+import sys
+# test-tier runs from git hooks under whatever python3 is first on PATH, so it is dispatched
+# before the imports below, which need Python 3.11 and third-party packages.
+if sys.argv[1:2]==['test-tier']:
+    import os;sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+    import test_tiers;sys.exit(test_tiers.main(sys.argv[2:]))
+import argparse
+import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import shlex
+import subprocess
+import sys
+import tomllib
+import tomlkit
+import yaml
+
+# agentic-flow names for the environment settings (decision 131): a new name is copied to the old
+# one the code reads when the old one is unset. Kept in step with names.cjs.
+def _adopt_names(env=os.environ):
+    pairs = [('AGENTIC_FLOW_HOME', 'EXECUTABLE_WORKFLOW_HOME'), ('AGENTIC_FLOW_STATE_DIR', 'EXECUTABLE_STATE_DIR'),
+             ('AGENTIC_FLOW_CODE_ROOT', 'EXECUTABLE_CODE_ROOT'), ('AGENTIC_FLOW_CODEX_BIN', 'EXECUTABLE_CODEX_BIN'),
+             ('AGENTIC_FLOW_CLAUDE_BIN', 'EXECUTABLE_CLAUDE_BIN'), ('AGENTIC_FLOW_REVIEW_SESSION', 'EXECUTABLE_' + 'QA_SESSION'),
+             ('AGENTIC_FLOW_TERMINAL_ACTIVE', 'EXECUTABLE_TERMINAL_ACTIVE'),
+             ('AGENTIC_FLOW_POLICY_POINTER', 'EXECUTABLE_POLICY_POINTER')]
+    pairs += [('AGENTIC_FLOW_%s_%s' % (p, t), 'EXECUTABLE_%s_%s' % (p, t)) for p in ('CODEX', 'CLAUDE') for t in ('SIMPLE', 'STANDARD', 'HARD')]
+    for name, old in pairs:
+        if env.get(name) and not env.get(old):
+            env[old] = env[name]
+_adopt_names()
+
+ROOT = Path(__file__).resolve().parent
+HOME = Path.home()
+# Where checkouts live; projects.json lists paths relative to it. Default ~/code.
+CODE_ROOT = Path(os.environ['EXECUTABLE_CODE_ROOT']).expanduser() if os.environ.get('EXECUTABLE_CODE_ROOT') else HOME / 'code'
+
+def estate_path(value):
+    path = Path(os.path.expandvars(value)).expanduser()
+    return path if path.is_absolute() else CODE_ROOT / path
+
+def shared(name, target):
+    # Files inside this repo point at shared files relatively, so the repo works from any folder;
+    # files elsewhere (global or project instructions) get this machine's absolute path.
+    # Both the check and the relative path use the real folder, so a target reached through
+    # the install link still points inside the repo.
+    parent = Path(target).expanduser().parent.resolve()
+    if parent.is_relative_to(ROOT):
+        return Path(os.path.relpath(ROOT / name, parent)).as_posix()
+    return str(ROOT / name)
+
+def point_install_link(link, writer):
+    # The install link is the installer's own: keep it pointed at this checkout, also after a move
+    # or when its old target is gone. A real folder in its place is left alone.
+    link = Path(link)
+    if link.is_symlink() and link.resolve() != ROOT:
+        fresh = link.with_name(link.name + '.new')
+        fresh.symlink_to(ROOT, target_is_directory=True)
+        writer.changes.append({'path':str(link),'existed':True,'symlink':os.readlink(link),'link':str(ROOT)})
+        os.replace(fresh, link)  # atomic swap of the link itself; the old target is untouched
+        return
+    writer.link(link, ROOT)
+
+def install_link():
+    # The stable path that hooks, skills and commands go through; a link to wherever this checkout is.
+    return HOME/'.local/share/agentic-flow'
+
+def old_install_link():
+    # The same link under the earlier name. Repositories set up before the rename name it in their
+    # hooks and skill links, so it is kept pointing at this checkout too.
+    return HOME/'.local/share/executable-workflow'
+
+def state_home():
+    # Same rule as paths.cjs: the new folder once it exists, else the earlier name.
+    fresh=HOME/'.local/state/agentic-flow'
+    return fresh if fresh.is_dir() and not fresh.is_symlink() else HOME/'.local/state/executable-workflow'
+
+START = '<!-- executable-workflow:start -->'
+END = '<!-- executable-workflow:end -->'
+
+def toml_value(value):
+    if isinstance(value, bool): return 'true' if value else 'false'
+    return json.dumps(value, ensure_ascii=False)
+
+def set_toml(text, section, key, value):
+    """Syntax-aware edits preserve comments, multiline values, and unrelated keys."""
+    doc = tomlkit.parse(text)
+    table = doc
+    for part in section.split('.') if section else []:
+        if part not in table: table[part] = tomlkit.table()
+        table = table[part]
+    table[key] = value
+    return tomlkit.dumps(doc)
+
+class Writer:
+    def __init__(self):
+        stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+        self.backup = ROOT / 'backups' / stamp
+        self.changes = []
+    def write(self, path, content):
+        path = Path(path)
+        data = content.encode() if isinstance(content, str) else content
+        if path.is_file() and not path.is_symlink() and path.read_bytes() == data: return
+        entry = {'path': str(path), 'existed': path.exists() or path.is_symlink()}
+        if entry['existed']:
+            if path.is_symlink():
+                entry['symlink'] = os.readlink(path)
+            elif path.is_file():
+                dest = self.backup / path.as_posix().lstrip('/')
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, dest)
+                entry['backup'] = str(dest)
+            else: raise ValueError(f'Refusing to replace directory: {path}')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.is_symlink(): path.unlink()
+        path.write_bytes(data)
+        entry['sha256'] = hashlib.sha256(data).hexdigest()
+        self.changes.append(entry)
+    def link(self, path, target):
+        path, target = Path(path), Path(target)
+        if path.is_symlink() and path.resolve() == target.resolve(): return
+        if path.exists() or path.is_symlink(): return  # project-owned skill wins locally
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.symlink_to(target, target_is_directory=target.is_dir())
+        self.changes.append({'path':str(path),'existed':False,'link':str(target)})
+    def finish(self):
+        if self.changes:
+            self.backup.mkdir(parents=True, exist_ok=True)
+            (self.backup/'manifest.json').write_text(json.dumps(self.changes,indent=2)+'\n')
+        return {'changes':len(self.changes), 'backup':str(self.backup) if self.changes else None}
+
+def read(path): return Path(path).read_text() if Path(path).is_file() else ''
+
+def legacy_configs(project):
+    configs={}
+    for path in sorted((project/'_bmad').glob('*/config.yaml')):
+        value=yaml.safe_load(path.read_text()) or {}
+        if not isinstance(value,dict):raise ValueError(f'Expected a YAML mapping: {path}')
+        configs[path.parent.name]=value
+    return configs
+
+def migrate_legacy(project, configs, writer):
+    """Preserve legacy effective values in the supported team override layer.
+
+    Called once before adoption of a legacy YAML-only installation. YAML and
+    story data are left untouched. Existing explicit TOML customizations win.
+    """
+    if not configs:return
+    path=project/'_bmad/custom/config.toml'
+    doc=tomlkit.parse(read(path))
+    if 'core' not in doc:doc['core']=tomlkit.table()
+    core=dict(configs.get('core',{}))
+    shared={'project_name','user_name','communication_language','document_output_language','output_folder'}
+    for module,values in configs.items():
+        for key,value in values.items():
+            if key in shared and key not in core:core[key]=value
+    for key,value in core.items():
+        if key not in doc['core']:doc['core'][key]=value
+    if 'modules' not in doc:doc['modules']=tomlkit.table()
+    for module,values in configs.items():
+        if module=='core':continue
+        if module not in doc['modules']:doc['modules'][module]=tomlkit.table()
+        for key,value in values.items():
+            if key not in doc['modules'][module]:doc['modules'][module][key]=value
+    result=tomlkit.dumps(doc)
+    tomllib.loads(result)
+    writer.write(path,result)
+
+def instructions(path, writer):
+    text = read(path)
+    text = re.sub(r'<!-- bmad-align:agent-routing:start -->.*?<!-- bmad-align:agent-routing:end -->', '', text, flags=re.S)
+    block = f'''{START}
+## Executable workflow adoption — 2026-09-11
+
+Read `{shared('POLICY.md', path)}` for the shared development defaults.
+This owner-approved adoption supersedes older workflow routing in this file: either
+Claude or Codex implements; a fresh Codex/Astra session performs independent QA, with
+fresh Claude fallback only on provider unavailability; the work tracker is the status
+authority (revised 2026-12-17), and local sprint artifacts hold the plan and the evidence.
+Preserve existing in-flight status data, project-specific schemas and writers until
+a tested migration; a local status file is a generated mirror of the tracker, never a
+second authority.
+Keep this project's architecture, commands, account IDs, deployment restrictions,
+and documentation source of truth. Humans retain merge and acceptance authority.
+Read both AGENTS.md and CLAUDE.md when present. For shared BMAD skills prefer
+`{shared('skills', path)}` and apply this project's `_bmad/custom` overrides.
+Use `agentic-flow qa <output.json> <prompt>` for independent code review.
+When EXECUTABLE_QA_SESSION=1, review directly and never recursively launch QA.
+{END}'''
+    if START in text:
+        text = re.sub(re.escape(START)+r'.*?'+re.escape(END),lambda _:block,text,flags=re.S)
+    else: text = text.rstrip() + '\n\n' + block + '\n'
+    writer.write(path, text.lstrip())
+
+def install_roots_file():
+    return state_home()/'install-roots.json'
+
+def install_roots():
+    # Every checkout folder globals has installed from. Only hooks and links that point into one of
+    # these are the installer's own; anything else belongs to the user and is left alone.
+    try: roots=json.loads(install_roots_file().read_text())
+    except (OSError,ValueError): roots=[]
+    owned={Path(r) for r in roots if isinstance(r,str)}|{ROOT}
+    for install in (install_link(),old_install_link()):
+        if install.is_symlink(): owned.add(install)  # the installer's own link; a real folder there is not
+    return owned
+
+def record_install_root(writer, previous=()):
+    # previous: where the install link pointed before this run, so the first move after an upgrade
+    # still knows which old hooks and links were the installer's.
+    roots=install_roots()|{Path(p) for p in (previous or ())}
+    roots-={install_link(),old_install_link()}
+    writer.write(install_roots_file(),json.dumps(sorted(str(r) for r in roots),indent=2)+'\n')
+
+def link_target(link):
+    # Where a link points, as a normalized absolute path (relative targets and .. resolved lexically).
+    return Path(os.path.normpath(os.path.join(Path(link).parent,os.readlink(link))))
+
+def _inside(path, roots):
+    path=Path(os.path.normpath(path))
+    return any(path==r or r in path.parents for r in (Path(os.path.normpath(x)) for x in roots))
+
+def stale_workflow_hook(command, roots=None):
+    # A session hook this installer wrote from a checkout folder it recorded.
+    roots=install_roots() if roots is None else roots
+    try: words=shlex.split(command)
+    except ValueError: return False
+    for word in words:
+        script=Path(word)
+        if script.name=='session_hook.py' and script.is_absolute():
+            return script.parent in roots
+    return False
+
+def own_link(path, target, writer, roots=None):
+    # Repoint a link this installer made earlier (its target is in a recorded checkout folder) to the
+    # stable target; anything else, even a link that reaches the same skill another way, stays as the
+    # owner left it.
+    roots=install_roots() if roots is None else roots
+    path,target=Path(path),Path(target)
+    if path.is_symlink() and os.readlink(path)!=str(target) and _inside(link_target(path),roots):
+        fresh=path.with_name(path.name+'.new')
+        fresh.symlink_to(target,target_is_directory=True)
+        writer.changes.append({'path':str(path),'existed':True,'symlink':os.readlink(path),'link':str(target)})
+        os.replace(fresh,path)  # atomic swap of the link itself
+        return
+    writer.link(path,target)
+
+def merge_hooks(path, command, writer, replace_bmad=False):
+    doc = json.loads(read(path) or '{}')
+    hooks = doc.setdefault('hooks',{})
+    for event in ['SessionStart','Stop','SessionEnd','PreCompact']:
+        groups=[]
+        for group in hooks.get(event,[]):
+            rest=[h for h in group.get('hooks',[]) if not (
+                str(ROOT / 'session_hook.py') in h.get('command','') or
+                any(not (link.is_dir() and not link.is_symlink()) and
+                    str(link/'session_hook.py') in h.get('command','')
+                    for link in (install_link(),old_install_link())) or
+                stale_workflow_hook(h.get('command','')) or
+                (replace_bmad and ('bmad_loop_hook.py' in h.get('command','') or
+                 'story-automator stop-hook' in h.get('command',''))))]
+            if rest: groups.append({**group,'hooks':rest})
+        groups.append({'hooks':[{'type':'command','command':f'{command} {event}',
+                                 'timeout':3 if event=='SessionEnd' else 10}]})
+        hooks[event]=groups
+    writer.write(path,json.dumps(doc,indent=2)+'\n')
+
+def customize(project, skill, writer):
+    path=project/'_bmad/custom'/f'{skill}.toml'
+    text=read(path)
+    # Keep pre-existing customization tables verbatim; append/replace managed block.
+    a='# executable-workflow:start'; b='# executable-workflow:end'
+    text=re.sub(re.escape(a)+r'.*?'+re.escape(b),'',text,flags=re.S).rstrip()
+    # Append keyed review layers in their own tables. Same-ID entries already present
+    # are handled separately by the global policy rather than destroying team recipes.
+    doc=tomllib.loads(text) if text else {}
+    # Replace a pre-existing managed layer, even if it was disabled or conditional.
+    if any(x.get('id')=='executable-codex-qa' for x in doc.get('workflow',{}).get('review_layers',[])):
+        parsed=tomlkit.parse(text)
+        layers=parsed['workflow']['review_layers']
+        for i in range(len(layers)-1,-1,-1):
+            if layers[i].get('id')=='executable-codex-qa':del layers[i]
+        # An emptied list is written as `review_layers = []`, which the tables appended below cannot extend.
+        if not len(layers): del parsed['workflow']['review_layers']
+        text=tomlkit.dumps(parsed).rstrip()
+        doc=tomllib.loads(text)
+    ids={x.get('id') for x in doc.get('workflow',{}).get('review_layers',[])}
+    disabled=['blind-hunter','edge-case-hunter','verification-gap',
+              'intent-alignment' if skill=='bmad-build-auto' else 'acceptance-auditor']
+    block=[a]
+    for layer in disabled:
+        if layer not in ids:
+            block += ['[[workflow.review_layers]]',f'id = "{layer}"','instruction = ""','']
+    recipe=f'''Run one fresh independent Codex/Astra QA via `agentic-flow qa` from
+{{project-root}}. Build the review prompt from the actual diff scope, acceptance
+criteria/spec, test evidence, and rework count; write large prompt text to a file
+and use `agentic-flow qa-file <output.json> <prompt-file>`. Include blind-spot,
+edge-case, verification-gap, and intent/acceptance checks in that single review.
+Do not interpolate diff text into shell code. Read the resulting JSON and findings.
+Only is_error=false with verdict=APPROVE passes. REQUEST_CHANGES goes to implementation;
+HALT_REWORK or provider/malformed-output failure blocks finalization, with the reason.
+The runner falls back to a fresh Claude reviewer only when Codex is unavailable.
+Never switch providers for a rejected or malformed review, or self-approve. If
+EXECUTABLE_QA_SESSION=1, perform this review directly instead of launching another session.'''
+    if 'executable-codex-qa' not in ids:
+        block += ['[[workflow.review_layers]]','id = "executable-codex-qa"',
+                  'name = "Independent Codex/Astra QA"',f'instruction = {json.dumps(recipe)}']
+    block += [b]
+    writer.write(path,text+'\n\n'+'\n'.join(block)+'\n')
+    # Personal customization is the last layer. Preserve its other settings but
+    # keep this explicitly mandatory review present and unconditional.
+    personal=path.with_name(f'{skill}.user.toml')
+    if personal.exists():
+        parsed=tomlkit.parse(personal.read_text())
+        if 'workflow' not in parsed:parsed['workflow']=tomlkit.table()
+        if 'review_layers' not in parsed['workflow']:parsed['workflow']['review_layers']=tomlkit.aot()
+        layers=parsed['workflow']['review_layers']
+        for i in range(len(layers)-1,-1,-1):
+            if layers[i].get('id')=='executable-codex-qa':del layers[i]
+        layer=tomlkit.table();layer['id']='executable-codex-qa'
+        layer['name']='Independent Codex/Astra QA';layer['instruction']=recipe
+        layers.append(layer)
+        writer.write(personal,tomlkit.dumps(parsed))
+    effective={}
+    for source in [path,personal]:
+        if source.exists():
+            for layer in tomllib.loads(source.read_text()).get('workflow',{}).get('review_layers',[]):
+                effective[layer.get('id')]=layer
+    gate=effective.get('executable-codex-qa',{})
+    if gate.get('instruction')!=recipe or gate.get('when'):
+        raise ValueError(f'Mandatory Codex QA is not effective for {project}/{skill}')
+
+def configure_loop(project, writer, dev=None):
+    profile = f'''name = "executable-review"
+binary = "node"
+launch_args = [{json.dumps(str(ROOT/'terminal/loop-review.cjs'))}]
+prompt_template = "Use the ${{skill}} skill now: {{args}}"
+bypass_args = []
+usage_parser = "none"
+skill_tree = ".agents/skills"
+first_run_note = "Executable reviewer routes Codex first, Claude fallback; native trust and approvals remain required."
+[hooks]
+dialect = "claude-settings-json"
+config_path = ".claude/settings.json"
+events = {{ SessionStart = "SessionStart", Stop = "Stop" }}
+'''
+    writer.write(Path(project)/'.bmad-loop/profiles/executable-review.toml', profile)
+
+    path=project/'.bmad-loop/policy.toml'; text=read(path)
+    doc=tomllib.loads(text) if text else {}
+    adapter=doc.get('adapter',{})
+    base=adapter.get('name','claude')
+    original=adapter.get('dev',{}).get('name',base)
+    def safe_args(client):
+        return ['--permission-mode','default'] if client=='claude' else ['--sandbox','workspace-write','--ask-for-approval','on-request']
+    changes=[('review','enabled',True),('review','trigger','always'),
+      ('review','on_timeout','defer'),('limits','max_review_cycles',3),
+      ('adapter.review','name','executable-review'),('adapter.review','model','gpt-6-astra'),
+      ('adapter.review','extra_args',[])]
+    if 'name' not in adapter:changes.append(('adapter','name',base))
+    if 'extra_args' not in adapter and base in ['claude','codex']:
+        changes.append(('adapter','extra_args',safe_args(base)))
+    if dev:
+        changes.append(('adapter.dev','name',dev))
+        if dev!=original:
+            changes += [('adapter.dev','model',''),('adapter.dev','extra_args',safe_args(dev))]
+    # When changing nothing about the developer, its model, profile flags, and
+    # effective per-stage configuration stay exactly as the project defined them.
+    for section,key,value in changes: text=set_toml(text,section,key,value)
+    tomllib.loads(text)
+    writer.write(path,text)
+
+def init(project, writer, dev=None):
+    project=Path(project).expanduser().resolve()
+    if not project.is_dir(): raise ValueError(f'Project does not exist: {project}')
+    legacy=legacy_configs(project) if not (project/'_bmad/config.toml').exists() else {}
+    # Validate and preserve legacy values before adding a new central config.
+    migrate_legacy(project,legacy,writer)
+    # Existing instructions remain intact, with an explicit adoption override.
+    instructions(project/'AGENTS.md',writer)
+    instructions(project/'CLAUDE.md',writer)
+    # Existing BMAD installation and customization files are never replaced.
+    # Missing scaffold files come from the pinned ExecutableOS baseline, with identity adapted.
+    for source in (ROOT/'baseline/_bmad').rglob('*'):
+        if not source.is_file() or '__pycache__' in source.parts: continue
+        relative=source.relative_to(ROOT/'baseline')
+        target=project/relative
+        if target.exists(): continue
+        text=source.read_text().replace('executable-os',project.name)
+        # The installation is shared with both coding clients.
+        if relative.as_posix().endswith('/manifest.yaml'):
+            text=text.replace('  - claude-code','  - claude-code\n  - codex')
+        writer.write(target,text)
+    for skill in (ROOT/'skills').iterdir():
+        if not (skill/'SKILL.md').is_file(): continue
+        # Through the install link when it names this checkout, so a later move only repoints it.
+        install=install_link()
+        stable=install/'skills'/skill.name if install.is_symlink() and install.resolve()==ROOT.resolve() else skill
+        own_link(project/'.claude/skills'/skill.name,stable,writer)
+        own_link(project/'.agents/skills'/skill.name,stable,writer)
+    # Expose project-specific Claude additions to Codex as well.
+    for skill in (project/'.claude/skills').iterdir():
+        if (skill/'SKILL.md').is_file(): writer.link(project/'.agents/skills'/skill.name,skill)
+    writer.write(project/'.bmad-loop/bmad_loop_hook.py',(ROOT/'relay.py').read_bytes())
+    command='python3 '+shlex.quote(str(project/'.bmad-loop/bmad_loop_hook.py'))
+    merge_hooks(project/'.claude/settings.json',command,writer,True)
+    merge_hooks(project/'.codex/hooks.json',command,writer,True)
+    configure_loop(project,writer,dev)
+    for skill in ['bmad-build-auto','bmad-code-review']:customize(project,skill,writer)
+    # Existing bmad-align drivers use this entrypoint; retain their interface.
+    old=project/'.bmad-align/qa-runner.cjs'
+    if old.exists():
+        writer.write(old, f"#!/usr/bin/env node\nconst qa = require({json.dumps(str(ROOT/'qa-runner.cjs'))});\nmodule.exports=qa;\nif(require.main===module) process.exitCode=qa.main();\n")
+    settings_file=project/'.executable-workflow.json'
+    if not settings_file.exists():settings_file=project/'.agentic-flow.json'
+    writer.write(settings_file,json.dumps({
+      'version':1,'baseline':'ExecutableOS BMAD 6.11.0 / bmad-loop 0.11.0',
+      'shared_root':str(ROOT),'developer':'either','reviewer':'codex-then-claude',
+      'review_model':'gpt-6-astra','status_authority':'local-first',
+      'historical_state_migrated':False},indent=2)+'\n')
+
+def codex_model(tier):
+    # The newest version of a Codex tier this machine has seen listed (codex-models.cjs); the named
+    # version when Node or the saved list is missing.
+    fallback={'astra':'gpt-6-astra','sol':'gpt-5.6-sol','luna':'gpt-5.6-luna'}[tier]
+    try:
+        out=subprocess.run(['node',str(ROOT/'codex-models.cjs'),tier],capture_output=True,text=True,timeout=20).stdout
+        value=json.loads(out)['resolved'][tier]
+        return value if re.fullmatch(r'[A-Za-z0-9._:-]{1,64}',value) else fallback
+    except Exception:
+        return fallback
+
+def globals_setup(writer):
+    # Stable install path that hooks, POLICY.md and skills refer to; links to wherever this repo is.
+    install=install_link();old=old_install_link()
+    # A machine with no state folder yet starts on the new name; one that has the earlier folder keeps it.
+    if not state_home().exists(): (HOME/'.local/state/agentic-flow').mkdir(parents=True,exist_ok=True)
+    previous=[link_target(l) for l in (install,old) if l.is_symlink()]
+    point_install_link(install,writer)
+    # The earlier name stays as a second link, unless a folder of the owner's is in its place.
+    if old.is_symlink() or not old.exists(): point_install_link(old,writer)
+    record_install_root(writer,previous)
+    link=install
+    # A real folder at the install path is the user's and may be anything: point straight at this
+    # checkout instead of through it.
+    if not (install.is_symlink() and install.resolve()==ROOT.resolve()): install=ROOT
+    for path in [HOME/'.claude/CLAUDE.md',HOME/'.codex/AGENTS.md']: instructions(path,writer)
+    # Global skills and hooks go through the install link, so moving the checkout only needs
+    # that one link repointed.
+    for skill in (ROOT/'skills').iterdir():
+        if not (skill/'SKILL.md').is_file():continue
+        own_link(HOME/'.claude/skills'/skill.name,install/'skills'/skill.name,writer)
+        own_link(HOME/'.agents/skills'/skill.name,install/'skills'/skill.name,writer)
+    command='python3 '+shlex.quote(str(install/'session_hook.py'))
+    merge_hooks(HOME/'.claude/settings.json',command,writer)
+    merge_hooks(HOME/'.codex/hooks.json',command,writer)
+    path=HOME/'.codex/config.toml'; text=read(path)
+    original=tomllib.loads(text)
+    fallbacks=list(original.get('project_doc_fallback_filenames',[]))
+    if 'CLAUDE.md' not in fallbacks:fallbacks.append('CLAUDE.md')
+    for key,value in [('model',codex_model('astra')),('model_reasoning_effort','high'),
+                      ('project_doc_fallback_filenames',fallbacks),
+                      ('project_doc_max_bytes',max(65536,original.get('project_doc_max_bytes',0)))]:
+        text=set_toml(text,'',key,value)
+    doc=tomllib.loads(text)
+    if 'posthog' not in doc.get('mcp_servers',{}):
+        text=set_toml(text,'mcp_servers.posthog','url','https://mcp.posthog.com/mcp')
+    tomllib.loads(text);writer.write(path,text)
+    for source in (ROOT/'imported-agents').glob('*.toml'):
+        writer.write(HOME/'.codex/agents'/source.name,source.read_bytes())
+    for source in (ROOT/'imported-skills').glob('*'):
+        if (source/'SKILL.md').is_file():
+            own_link(HOME/'.agents/skills'/source.name,install/'imported-skills'/source.name,writer)
+    # Runs through the install link; if the checkout moved, that link is broken and the command
+    # says how to repair it rather than failing with a missing file.
+    target=shlex.quote(str(install/'manage.py'))
+    # `agentic-flow` is the command; the earlier name is the same script, for repositories that call it.
+    for name in ('agentic-flow','executable-workflow'):
+        wrapper=(f'#!/bin/sh\nif [ -f {target} ]; then exec python3 {target} "$@"; fi\n'
+                 f'echo "{name}: {link} no longer reaches the checkout (it moved?)." >&2\n'
+                 'echo "Repair: python3 <new checkout>/manage.py globals" >&2\nexit 1\n')
+        writer.write(HOME/'.local/bin'/name,wrapper)
+        (HOME/'.local/bin'/name).chmod(0o755)
+    launcher = ROOT/'terminal/agent-launcher.sh'
+    if launcher.is_file():
+        text=launcher.read_text()
+        if install!=link:  # a real folder holds the install path: run this checkout directly
+            # Single-quoted shell literal, so $, `, \\ and " in the folder name stay as written.
+            literal="'"+str(ROOT).replace("'","'\\''")+"'"
+            text=text.replace('AGENT_HOME="${EXECUTABLE_WORKFLOW_HOME:-}"',
+                              'EW_CHECKOUT='+literal+'\nAGENT_HOME="${EXECUTABLE_WORKFLOW_HOME:-$EW_CHECKOUT}"')
+        writer.write(HOME/'.local/bin/agent',text)
+        (HOME/'.local/bin/agent').chmod(0o755)
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    sub=parser.add_subparsers(dest='command',required=True)
+    for name in ['init','loop']:
+        p=sub.add_parser(name);p.add_argument('project');p.add_argument('--dev',choices=['claude','codex'])
+    sub.add_parser('globals')
+    p=sub.add_parser('apply-estate');p.add_argument('--projects',default=str(ROOT/'projects.json'))
+    for name in ['qa','qa-file']:
+        p=sub.add_parser(name);p.add_argument('output');p.add_argument('prompt')
+    p=sub.add_parser('worktree-cleanup')
+    p.add_argument('--apply',action='store_true')
+    p.add_argument('--dry-run',action='store_true')
+    p.add_argument('--config')
+    args=parser.parse_args()
+    if args.command=='worktree-cleanup':
+        tail=['--apply'] if args.apply and not args.dry_run else ['--dry-run']
+        if args.config:tail += ['--config',str(Path(args.config).resolve())]
+        return subprocess.run(['node',str(ROOT/'worktree-cleanup.cjs'),*tail]).returncode
+    if args.command in ['qa','qa-file']:
+        tail=['--prompt-file',str(Path(args.prompt).resolve())] if args.command=='qa-file' else [args.prompt]
+        return subprocess.run(['node',str(ROOT/'qa-runner.cjs'),args.output,*tail]).returncode
+    w=Writer()
+    try:
+        if args.command=='globals':globals_setup(w)
+        elif args.command=='init':init(args.project,w,args.dev)
+        elif args.command=='loop':configure_loop(Path(args.project).resolve(),w,args.dev)
+        elif args.command=='apply-estate':
+            for item in json.loads(Path(args.projects).read_text()):
+                init(estate_path(item['path']),w)
+                print(estate_path(item['path']),flush=True)
+    finally:
+        print(json.dumps(w.finish()),flush=True)
+    return 0
+
+if __name__=='__main__':sys.exit(main())

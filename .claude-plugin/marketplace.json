@@ -1,0 +1,26 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "agentic-flow",
+  "description": "The agentic-flow plugin as its own marketplace, so claude.ai and Claude Code can sync it from this repository.",
+  "owner": {
+    "name": "Morphe Consulting LLC",
+    "url": "https://morphe.io"
+  },
+  "plugins": [
+    {
+      "name": "agentic-flow",
+      "description": "The agentic-flow workflow policy for cloud sessions: points the session at POLICY.md in sessions with a repository, relays bmad-loop events, ships the shared BMAD skills and subagents, and installs the workflow commands. Its hooks do nothing outside cloud sessions.",
+      "source": "./workflow",
+      "keywords": [
+        "agentic-flow",
+        "bmad",
+        "workflow",
+        "policy",
+        "review",
+        "codex",
+        "tdd",
+        "cloud"
+      ]
+    }
+  ]
+}

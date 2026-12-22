@@ -1,0 +1,7 @@
+# Outside packages the workflow imports. Pinned so the weekly dependency run can propose updates as PRs.
+# Install: python3 -m pip install -r requirements.txt
+PyYAML==6.0.5    # manage.py
+tomlkit==0.15.3  # manage.py
+pytest==9.2.0    # skills/*/scripts/tests
+ruamel.yaml==0.19.1  # sprint-planning and retrospective scripts
+tiktoken==0.14.0  # bmad-agent-builder and bmad-workflow-builder token counts (falls back without it)

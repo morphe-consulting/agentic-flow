@@ -1,0 +1,7 @@
+Local model services watch. The precheck found LiteLLM (http://127.0.0.1:3456/health/liveliness) or Ollama (http://127.0.0.1:11434/api/version) not answering on this Mac. Hermes runs fail while either is down.
+
+Do, in order:
+1. Re-check both with curl (5 second limit each). If both answer now, the whole message is exactly NO_REPLY.
+2. For each one that is down, start its launchd service once, without killing anything: LiteLLM `launchctl kickstart gui/$(id -u)/ai.litellm.proxy`; Ollama `launchctl kickstart gui/$(id -u)/sh.brew.ollama`. Wait up to 60 seconds and check again.
+3. If it still does not answer, read the last 30 lines of its log (find the path with `launchctl print gui/$(id -u)/<label>`, keys stdout/stderr path) and note the error. Do not edit configs, reinstall, upgrade, or touch other services.
+Final message for John: one line per service that was down: name, whether the restart brought it back, and the error line if not. Nothing else.

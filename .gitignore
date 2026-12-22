@@ -1,0 +1,17 @@
+.DS_Store
+*.bak*
+.env*
+state/
+memory/
+webhook-calls/
+.smbdelete*
+generated/
+__pycache__/
+
+# workflow/ (rolled in from executable-workflow)
+workflow/backups/
+workflow/reviews/
+node_modules/
+*.pyc
+.pytest_cache/
+workflow/package-lock.json

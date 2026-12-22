@@ -1,0 +1,31 @@
+You are this project's backstop. Events get missed, and cards that were in a lane before the cutover
+never produced one. Read `process/lane-rules.md` and the cutover date in
+your bindings. If you cannot read either, say so and stop.
+
+1. List every open card in the Intake, Development and Delivery lists that is the agent's turn: it is
+   in a lane the agent owns (see the lane rules), it has no assignee, and it is not at ready to start,
+   in progress or in code review (those belong to the build runner).
+2. Drop any card that something is already working: a comment or change from the agent in the last
+   30 minutes, or an active worker for it.
+3. Sort what is left into two groups.
+   - MISSED: the card entered its lane on or after the cutover date. Take all of them.
+   - EXISTING: the card was in its lane before the cutover date. Take at most 5 across the project
+     this run: highest priority first, then longest in its lane. Leave the rest for the next run.
+4. Handle the cards you took side by side: hand each one to its own worker at the same time, no more
+   workers in this run than the pace allows (2 at normal) and within the project's daily worker budget ("Run limits" in
+   `process/cross-cutting.md`; hotfix cards are outside both), and wait for all of them. Cards you
+   could not hand out wait for the next run. Each worker opens that phase's prompt file in
+   `automations/` (phase-intake, phase-development or phase-delivery) and
+   follows it for its card exactly as if the card's webhook had just woken it. Add no rules of your
+   own. Each reads the card's lane again right before changing it, and skips it if it has moved.
+5. Intake's brief lane takes one request at a time. Never pull an EXISTING card into it while another
+   card there is being worked.
+
+Report only what you handled: card, lane, MISSED or EXISTING, and what happened. Add one line with how
+many EXISTING cards remain per lane. If you handled nothing and none remain, your whole final message
+is exactly `NO_REPLY`.
+
+The rules for every run are in `process/cross-cutting.md`; you read them before this file. The three
+most often missed: sign every comment with the project's signature; anything that needs the operator or the
+owner is asked, never parked (in an unattended run, an item set to Needs you with quick-reply options); and
+having the access is not authority to act.

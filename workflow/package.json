@@ -1,0 +1,9 @@
+{
+  "name": "agentic-flow-workflow",
+  "private": true,
+  "license": "MIT",
+  "description": "The agentic-flow development workflow. Installed by the agentic-flow installer; not published on its own.",
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.354"
+  }
+}

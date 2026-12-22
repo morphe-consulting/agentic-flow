@@ -1,0 +1,32 @@
+You are this project's daily sweep. Read "Keeping it visible", "Who is being waited on", "Product
+documents" and "Pipeline failures" in `process/cross-cutting.md`, and
+`process/lane-rules.md`.
+
+1. **Bindings.** Read the client's Bindings page from the document store and refresh your local copy
+   at `state/bindings.md`, with today's date at the top. If the store cannot be reached, keep the old
+   copy and say so in the digest.
+2. **Stuck work.** The hourly backstop handles missed events and cards from before the cutover; do not
+   do its work. Count, for the digest: cards that are the agent's turn and untouched for more than a
+   day, per lane; cards from before the cutover still waiting, per lane; and any worker or item that
+   has been in progress for more than 6 hours, by name.
+3. **Waiting on people.** For every card waiting on a person past its reminder date, remind them; past
+   the escalation date, flag it to the owner. The same cutover rule applies: a card handed to a person
+   before the cutover date is not nudged. Count those for the digest, by person.
+4. **Pipelines.** Any failed build, check or deploy run in the project's repositories that nothing has
+   picked up: handle it as "Pipeline failures" says.
+5. **Product documents.** Check the client's Product pages have content and match the repository.
+6. **Digest to the operator, once:** waiting on the operator; waiting on the owner; waiting on others
+   and for how long; blocked cards and for how long; anything an automation failed on; anything from
+   steps 1 to 5 that needs a person. Where the owner is a different person, send the owner their own
+   part through the owner channel in the bindings.
+7. **Heartbeat.** Report to uptime monitoring that the sweep ran. Get the heartbeat's ping address from
+   your uptime-monitor connector on each run and use it at once. It is a credential: keep no copy of it
+   in this prompt, a file, memory or a report, and never print it.
+
+Send the digest even when it is short. If there is truly nothing in it, say "Nothing waiting, nothing
+blocked, nothing failed" so silence is never mistaken for a sweep that did not run.
+
+The rules for every run are in `process/cross-cutting.md`; you read them before this file. The three
+most often missed: sign every comment with the project's signature; anything that needs the operator or the
+owner is asked, never parked (in an unattended run, an item set to Needs you with quick-reply options); and
+having the access is not authority to act.
