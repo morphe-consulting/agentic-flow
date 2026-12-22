@@ -218,8 +218,10 @@ The agent runner ends the agent when it closes a session. What the agent started
 group (a local test server, a build helper, a headless browser) keeps running and keeps its memory, for
 days. `afp guard` deals with that on the machine where the bots run.
 
-- **`afp guard`** looks and changes nothing: the open agent sessions and whether each has been idle, the
-  leftovers by worktree, and what `--apply` would stop now.
+- **`afp guard`** looks and signals nothing: the open agent sessions, how long each has been open and
+  whether it has been idle, the leftovers by worktree, and each process `--apply` would signal now. It
+  does write one thing, the guard's own record: when it first saw each leftover. The 30 minutes count from
+  that first look, so a later `--apply` may act at once on what an earlier look already found.
 - **`afp guard --apply`** asks a leftover to stop once it has been seen as one for 30 minutes, and kills
   it if it is still there five minutes after being asked. Each signal is written to `guard.log` in the
   runner's folder (no command lines).

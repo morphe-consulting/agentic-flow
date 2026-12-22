@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """The machine guard: stops what ended agent sessions left running, and reports idle sessions (decision 152).
 
-    scripts/guard.py              look only: sessions, leftovers, and what --apply would stop now
+    scripts/guard.py              look only: sessions, leftovers, and what --apply would stop now. It signals
+                                  nothing, but it does note when it first saw each leftover, so the 30
+                                  minutes count from the first look, by hand or scheduled
     scripts/guard.py --apply      stop leftovers that have been orphaned long enough
     scripts/guard.py install      run `--apply` every 10 minutes (macOS launch agent)
     scripts/guard.py uninstall    remove that
@@ -70,13 +72,24 @@ def settings(cfg):
 
 
 def load_settings():
+    """This machine's settings, read once. Only a file that is truly absent means the defaults: one that is
+    there and cannot be read would silently drop this machine's keep list, so the run stops instead."""
     p = af.config_path()
-    if os.path.lexists(p):
+    try:
+        saved = json.loads(p.read_text(encoding="utf-8"))
+    except FileNotFoundError:
         try:
-            json.loads(p.read_text(encoding="utf-8"))
-        except Exception as e:   # the defaults would drop this machine's keep list: stop instead
-            raise Stop(f"{p} cannot be read ({e})")
-    cfg = af.load()
+            os.stat(p.parent)                         # absent, or only hidden by a folder that cannot be entered?
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            raise Stop(f"{p} cannot be reached ({e.strerror})")
+        saved = {}
+    except (OSError, ValueError) as e:
+        raise Stop(f"{p} cannot be read ({e})")
+    if not isinstance(saved, dict):
+        raise Stop(f"{p} does not hold settings")
+    cfg = af.renamed(af.merge(af.DEFAULTS, saved))
     return cfg, settings(cfg)
 
 
@@ -171,7 +184,7 @@ def is_agent(p):
     """Any Claude or Codex process, however it was started: by the runner, in tmux, by launchd, by hand."""
     if program(p).lower() in AGENTS:
         return True
-    return any(os.path.basename(t).lower() in AGENTS or re.search(r"/(claude|codex)(\.m?js)?$", t) for t in p["cmd"].split(" ")[:3])
+    return any(os.path.basename(t).lower() in AGENTS or re.search(r"/(claude|codex)(\.[cm]?js)?$", t, re.I) for t in p["cmd"].split(" ")[:3])
 
 
 def has_terminal(p):
@@ -190,8 +203,10 @@ def worktree_of(path, roots):
     return None
 
 
-def named_worktrees(cmd, roots):
-    found = set()
+def named_worktrees(cmd, roots, known=()):
+    """Worktrees a command line names: by pattern, and any worktree some process works in whose path appears
+    in it whole (that one also finds names with spaces)."""
+    found = {w for w in known if re.search(re.escape(w) + r"""(?=[/\s'"]|$)""", cmd)}
     for root in roots:
         for m in re.finditer(re.escape(root) + r"/[^/\s'\"]+/[^/\s'\"]+", cmd):
             w = worktree_of(m.group(0), roots)
@@ -229,15 +244,16 @@ def classify(procs, cfg, uid, me):
     for a in agents:
         if a["uid"] == uid and not a["cwd"]:
             raise Stop(f"the working folder of agent {a['pid']} could not be read")
+    wt = {p["pid"]: worktree_of(p["cwd"], cfg["roots"]) for p in procs}
+    known = {w for w in wt.values() if w}
     safe = set(chain(me)[0])                          # the guard itself and what started it
-    busy = set()                                      # worktrees someone is working in
+    busy = {wt[x] for x in safe if wt.get(x)}         # worktrees someone is working in
     for a in agents:
         for x in below(a["pid"]):
             safe.add(x)
-            w = worktree_of(by[x]["cwd"], cfg["roots"])
-            if w:
-                busy.add(w)
-            busy |= named_worktrees(by[x]["cmd"], cfg["roots"])
+            if wt[x]:
+                busy.add(wt[x])
+            busy |= named_worktrees(by[x]["cmd"], cfg["roots"], known)
     for p in procs:
         if p["pid"] > 1 and (has_terminal(p) or kept(p, cfg)):   # never the first process: everything orphaned is below it
             for x in below(p["pid"]):
@@ -255,10 +271,11 @@ def classify(procs, cfg, uid, me):
         pids, end = chain(p["pid"])
         if end != 1 or any(x in safe or by[x]["uid"] != uid for x in pids):
             continue
-        top = worktree_of(by[pids[-1]]["cwd"], cfg["roots"])   # the orphan itself must have been working in a worktree:
-        if not top or top in busy:                              # a service started elsewhere may run jobs in one
+        if not wt[pids[-1]]:                          # the orphan itself must have been working in a worktree:
+            continue                                  # a service started elsewhere may run jobs in one
+        if any(wt[x] in busy for x in pids):          # nor may any step of the chain be where someone works
             continue
-        if any(worktree_of(by[x]["cwd"], cfg["roots"]) in busy for x in below(p["pid"])):
+        if any(wt[x] in busy for x in below(p["pid"])):
             continue                                  # something it runs is working where a session is
         leftovers.append(dict(p, worktree=w))
     sessions = []
@@ -309,9 +326,33 @@ def mark_asked(state, action, now):
         rec["asked"] = now
 
 
+def _carry(state, new):
+    """The record a later look in the same run decides from: the one this run started with, plus what it has
+    asked since."""
+    out = dict(state, leftovers={k: dict(v) for k, v in state.get("leftovers", {}).items()})
+    for k, v in new.get("leftovers", {}).items():
+        if v.get("asked") is not None:
+            out["leftovers"].setdefault(k, dict(v))["asked"] = v["asked"]
+    return out
+
+
+def _asked(state, action, when):
+    out = dict(state, leftovers={k: dict(v) for k, v in state.get("leftovers", {}).items()})
+    rec = out["leftovers"].get(f"{action['pid']}:{action['start']}")
+    if rec is not None and action["signal"] == "TERM":
+        rec["asked"] = when
+    return out
+
+
 def still_same(pid, start):
+    """True when this id is still the process that started then. False when it has gone or is another
+    process. Stops the run when the machine cannot be read: nothing more may then be signalled."""
     r = _run(["ps", "-o", "lstart=", "-p", str(pid)])
-    return r.returncode == 0 and " ".join(r.stdout.split()) == start
+    if r.returncode == 0:
+        return " ".join(r.stdout.split()) == start
+    if r.returncode == 1 and not r.stdout.strip() and not r.stderr.strip():
+        return False                                  # ps: no such process
+    raise Stop(f"the process list could not be read again (ps exit {r.returncode})")
 
 
 def send(action):
@@ -336,7 +377,7 @@ def write_state(path, state):
     os.replace(tmp, path)
 
 
-def run(apply, quiet=False, now=None, take=snapshot, same=still_same, signal_fn=send, out=print):
+def run(apply, quiet=False, now=None, take=snapshot, same=still_same, signal_fn=send, out=print, clock=None):
     cfg, g = load_settings()
     folder = pathlib.Path(af.runner_dir(cfg))
     if not folder.is_dir():
@@ -346,6 +387,7 @@ def run(apply, quiet=False, now=None, take=snapshot, same=still_same, signal_fn=
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         out("another guard run is going; this one stops"); return 0
+    clock = clock or (time.time if now is None else (lambda: now))   # when a signal was really sent
     now = time.time() if now is None else now
     spath = folder / "guard-state.json"
     state = read_state(spath)
@@ -354,21 +396,30 @@ def run(apply, quiet=False, now=None, take=snapshot, same=still_same, signal_fn=
     actions, new = decide(found, state, g, now)
     done = []
     if apply and actions:
-        again, _ = decide(classify(take(), g, uid, me), state, g, now)   # a session may have started meanwhile
-        agreed = {(a["pid"], a["start"], a["signal"]) for a in again}
-        with open(folder / "guard.log", "a") as log:
-            for a in actions:
-                if (a["pid"], a["start"], a["signal"]) not in agreed or not same(a["pid"], a["start"]):
-                    continue
-                try:
-                    signal_fn(a)
-                except ProcessLookupError:
-                    continue
-                except OSError as e:
-                    log.write(f"{dt.datetime.fromtimestamp(now).isoformat(timespec='seconds')} FAILED {a['signal']} {a['pid']} {a['program']} {a['worktree']} ({e.strerror})\n"); continue
-                mark_asked(new, a, now); done.append(a)
-                log.write(f"{dt.datetime.fromtimestamp(now).isoformat(timespec='seconds')} {a['signal']} {a['pid']} {a['program']} {a['worktree']} {a['reason']}\n")
-    write_state(spath, new)
+        stamp = lambda: dt.datetime.fromtimestamp(clock()).isoformat(timespec="seconds")
+        try:
+            with open(folder / "guard.log", "a") as log:
+                for worktree in sorted({a["worktree"] for a in actions}):
+                    # The machine is read again before each worktree's signals: a session may have started
+                    # there since. What is saved afterwards is what this latest look found.
+                    found = classify(take(), g, uid, me)
+                    again, new = decide(found, _carry(state, new), g, now)
+                    agreed = {(a["pid"], a["start"], a["signal"]) for a in again}
+                    for a in actions:
+                        if a["worktree"] != worktree or (a["pid"], a["start"], a["signal"]) not in agreed or not same(a["pid"], a["start"]):
+                            continue
+                        try:
+                            signal_fn(a)
+                        except ProcessLookupError:
+                            continue
+                        except OSError as e:
+                            log.write(f"{stamp()} FAILED {a['signal']} {a['pid']} {a['program']} {a['worktree']} ({e.strerror})\n"); continue
+                        state = _asked(state, a, clock()); mark_asked(new, a, clock()); done.append(a)
+                        log.write(f"{stamp()} {a['signal']} {a['pid']} {a['program']} {a['worktree']} {a['reason']}\n")
+        finally:
+            write_state(spath, new)                   # also when the run had to stop part way: what was asked stays recorded
+    else:
+        write_state(spath, new)
     if not quiet:
         report(found, new, actions, done, apply, g, now, out)
     return 0
@@ -377,9 +428,9 @@ def run(apply, quiet=False, now=None, take=snapshot, same=still_same, signal_fn=
 def report(found, state, actions, done, apply, g, now, out):
     idle = [s for s in found["sessions"] if s.get("idle")]
     out(f"Agent sessions: {len(found['sessions'])} open, {len(idle)} idle for {int(g['idle_minutes'])} minutes or more")
-    for s in sorted(found["sessions"], key=lambda s: s["start"]):
+    for s in sorted(found["sessions"], key=lambda s: age_minutes(s["start"], now), reverse=True):
         mark = "idle" if s.get("idle") else f"watched {s['watched_minutes']} min"
-        out(f"  {s['pid']:>7}  {mark:<16} {s['worktree'] or s['cwd']}")
+        out(f"  {s['pid']:>7}  open {span(age_minutes(s['start'], now)):>7}  {mark:<16} {s['worktree'] or s['cwd']}")
     groups = {}
     for p in found["leftovers"]:
         first = state["leftovers"][key(p)]["first"]
@@ -390,8 +441,27 @@ def report(found, state, actions, done, apply, g, now, out):
         out(f"  {n:>4}  seen for {int((now - first) / 60):>4} min  {w}")
     if apply:
         out(f"Stopped now: {len(done)}" + (f" ({len(actions) - len(done)} had changed and were left alone)" if len(actions) != len(done) else ""))
+        for a in done:
+            out(f"  {a['signal']:<4} {a['pid']:>7}  {a['program']:<18} {a['worktree']}")
     else:
         out(f"--apply would signal {len(actions)} now; nothing was signalled")
+        for a in actions:
+            out(f"  {a['signal']:<4} {a['pid']:>7}  {a['program']:<18} {a['worktree']}")
+
+
+def age_minutes(start, now):
+    try:
+        return max(0, int((now - dt.datetime.strptime(start, "%a %b %d %H:%M:%S %Y").timestamp()) / 60))
+    except ValueError:
+        return 0
+
+
+def span(minutes):
+    return f"{minutes} min" if minutes < 120 else f"{minutes // 60} h" if minutes < 48 * 60 else f"{minutes // 1440} d"
+
+
+def loaded():
+    return subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{LABEL}"], capture_output=True).returncode == 0
 
 
 def plist_path():
@@ -402,7 +472,7 @@ def plist(cfg):
     env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
     for name in ("ORCA_USER_DATA_PATH", "AGENTIC_FLOW_CONFIG", "XDG_CONFIG_HOME"):   # the scheduled run reads what this one reads
         if os.environ.get(name):
-            env[name] = os.environ[name]
+            env[name] = os.path.abspath(os.path.expanduser(os.environ[name]))   # the schedule has no folder of its own
     folder = str(af.runner_dir(cfg))
     return {"Label": LABEL, "ProgramArguments": [sys.executable, str(pathlib.Path(__file__).resolve()), "--apply", "--quiet"],
             "StartInterval": INTERVAL, "RunAtLoad": False, "EnvironmentVariables": env,
@@ -418,7 +488,7 @@ def install(out=print):
     p = plist_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     domain = f"gui/{os.getuid()}"
-    subprocess.run(["launchctl", "bootout", domain, str(p)], capture_output=True)
+    unload(domain)
     with open(p, "wb") as f:
         plistlib.dump(plist(cfg), f)
     r = subprocess.run(["launchctl", "bootstrap", domain, str(p)], capture_output=True, text=True)
@@ -429,13 +499,22 @@ def install(out=print):
     return 0
 
 
+def unload(domain):
+    """Take the schedule out of launchd. A job that is not loaded is fine; one that stays loaded is not:
+    the file is then left where it is, so the schedule can still be seen and removed."""
+    subprocess.run(["launchctl", "bootout", f"{domain}/{LABEL}"], capture_output=True)
+    if loaded():
+        raise Stop("launchctl would not unload the guard; it is still scheduled, and its file was left in place")
+
+
 def uninstall(out=print):
     p = plist_path()
-    if not os.path.lexists(p):
+    if not os.path.lexists(p) and not (af.SYSTEM == "Darwin" and loaded()):
         out("The guard is not installed."); return 0
     if af.SYSTEM == "Darwin":
-        subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}", str(p)], capture_output=True)
-    p.unlink()
+        unload(f"gui/{os.getuid()}")
+    if os.path.lexists(p):
+        p.unlink()
     out("The guard no longer runs on a schedule."); return 0
 
 

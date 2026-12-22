@@ -84,8 +84,20 @@ class Classify(unittest.TestCase):
         self.assertEqual(left(procs, dict(CFG, keep=[re.compile("storybook")])), [302])    # and what a kept process runs, and its worktree
 
     def test_the_guard_never_lists_itself_or_what_started_it(self):
-        procs = base() + [P(900, 1, "bash run-guard.sh", f"{ROOT}/project/gone"), P(901, 900, "python3 guard.py --apply", f"{ROOT}/project/gone"), P(902, 1, "node x.js", f"{ROOT}/project/gone")]
-        self.assertEqual(left(procs, me=901), [902])
+        procs = base() + [P(900, 1, "bash run-guard.sh", f"{ROOT}/project/gone"), P(901, 900, "python3 guard.py --apply", f"{ROOT}/project/gone"), P(902, 1, "node x.js", f"{ROOT}/project/gone"), P(903, 1, "node x.js", f"{ROOT}/project/gone2")]
+        self.assertEqual(left(procs, me=901), [903])            # and where the guard's launcher works is busy
+
+    def test_a_busy_worktree_anywhere_along_the_chain_protects(self):
+        procs = base() + [P(820, 1, "sh run.sh", f"{ROOT}/project/a"), P(821, 820, "node mid.js", f"{ROOT}/project/live"), P(822, 821, "node leaf.js", f"{ROOT}/project/c")]
+        self.assertEqual(left(procs), [])
+
+    def test_agents_and_named_worktrees_are_recognised_in_any_letter_case_and_with_spaces(self):
+        for cmd in ("node /opt/CODEX.js exec", "node /opt/lib/Claude.mjs", "/usr/local/bin/CLAUDE -p x"):
+            procs = base() + [P(400, 1, cmd, f"{ROOT}/project/up", comm=cmd.split(" ")[0]), P(401, 400, "node build.js", f"{ROOT}/project/up")]
+            self.assertEqual(left(procs), [], cmd)
+        spaced = f"{ROOT}/project/other work"
+        procs = base() + [P(203, 201, f'git -C "{spaced}" status', "/tmp"), P(300, 1, "node x.js", spaced), P(301, 1, "node x.js", f"{ROOT}/project/elsewhere")]
+        self.assertEqual(left(procs), [301])                     # the quoted worktree, spaces and all, is busy
 
     def test_an_agent_whose_working_folder_cannot_be_read_stops_the_run(self):
         with self.assertRaises(g.Stop):
@@ -186,6 +198,69 @@ class Run(unittest.TestCase):
         looks = iter([self.procs, lambda: self.procs() + [P(400, 1, "claude", f"{self.ws}/project/gone")]])
         self.go(now=T0 + 1800, take=lambda: next(looks)()); self.assertEqual(self.sent, [])
 
+    def test_a_session_that_starts_while_signals_are_going_out_saves_the_rest(self):
+        two = lambda: self.procs() + [P(310, 1, "node y.js", f"{self.ws}/project/zzz")]
+        self.go(take=two)
+        looks = iter([two, two, lambda: two() + [P(400, 1, "claude", f"{self.ws}/project/zzz")]])   # first look, then one before each worktree
+        self.go(now=T0 + 1800, take=lambda: next(looks)()); self.assertEqual(self.sent, [("TERM", 300)])
+        state = json.loads((self.runner / "guard-state.json").read_text())["leftovers"]
+        self.assertEqual([k.split(":")[0] for k in state], ["300"])   # and the saved record is the latest look: 310 is no leftover now
+
+    def test_protection_seen_on_the_second_look_clears_the_timers(self):
+        self.go(); self.go(now=T0 + 1800); self.assertEqual(self.sent, [("TERM", 300)])
+        looks = iter([self.procs, lambda: self.procs() + [P(400, 1, "claude", f"{self.ws}/project/gone")]])
+        self.go(now=T0 + 2200, take=lambda: next(looks)()); self.assertEqual(self.sent, [("TERM", 300)])   # no kill: a session is there now
+        self.go(now=T0 + 2300); self.assertEqual(self.sent, [("TERM", 300)])                                # session gone again: counting starts over
+        self.assertIsNone(json.loads((self.runner / "guard-state.json").read_text())["leftovers"][f"300:{self.procs()[-1]['start']}"]["asked"])
+
+    def test_the_grace_period_counts_from_when_the_signal_went_out(self):
+        self.go(); out = []
+        g.run(True, now=T0 + 1800, take=self.procs, same=lambda *a: True, signal_fn=lambda a: self.sent.append((a["signal"], a["pid"])), out=out.append, clock=lambda: T0 + 1800 + 240)
+        self.go(now=T0 + 1800 + 300); self.assertEqual(self.sent, [("TERM", 300)])            # asked 240 s later than the run began: one minute is not five
+        self.go(now=T0 + 1800 + 540); self.assertEqual(self.sent, [("TERM", 300), ("KILL", 300)])
+
+    def test_a_machine_that_cannot_be_read_again_stops_the_signals_and_keeps_what_was_asked(self):
+        two = lambda: self.procs() + [P(310, 1, "node y.js", f"{self.ws}/project/zzz")]
+        self.go(take=two); n = []
+        def same(pid, start):
+            n.append(pid)
+            if len(n) > 1: raise g.Stop("ps failed")
+            return True
+        with self.assertRaises(g.Stop):
+            g.run(True, now=T0 + 1800, take=two, same=same, signal_fn=lambda a: self.sent.append((a["signal"], a["pid"])), out=lambda *_: None)
+        self.assertEqual(self.sent, [("TERM", 300)])
+        self.assertIsNotNone(json.loads((self.runner / "guard-state.json").read_text())["leftovers"][f"300:{self.procs()[-1]['start']}"]["asked"])
+
+    def test_still_same_tells_gone_from_unreadable(self):
+        done = lambda rc, out="", err="": subprocess.CompletedProcess([], rc, out, err)
+        for result, want in ((done(0, "Tue Dec 22 10:00:00 2026\n"), True), (done(0, "Tue Dec 22 10:00:01 2026\n"), False), (done(1), False)):
+            with mock.patch.object(g, "_run", lambda cmd: result): self.assertEqual(g.still_same(5, "Tue Dec 22 10:00:00 2026"), want)
+        for result in (done(2), done(1, "", "ps: cannot read"), done(137)):
+            with mock.patch.object(g, "_run", lambda cmd: result), self.assertRaises(g.Stop): g.still_same(5, "x")
+
+    def test_settings_are_read_once_and_only_an_absent_file_means_the_defaults(self):
+        self.config.unlink(); cfg, s = g.load_settings(); self.assertEqual(s["keep"], [])
+        self.config.write_text(json.dumps({"version": 1, "guard": {"keep": ["storybook"]}}))
+        self.assertEqual([k.pattern for k in g.load_settings()[1]["keep"]], ["storybook"])
+        self.config.write_text("[]")
+        with self.assertRaises(g.Stop): g.load_settings()
+        real = pathlib.Path.read_text
+        def denied(path, *a, **k):
+            if path == self.config: raise PermissionError(13, "Permission denied")
+            return real(path, *a, **k)
+        with mock.patch.object(pathlib.Path, "read_text", denied), self.assertRaises(g.Stop): g.load_settings()
+        def hidden(path, *a, **k):
+            if path == self.config: raise FileNotFoundError(2, "No such file")
+            return real(path, *a, **k)
+        def stat(path, *a, **k): raise PermissionError(13, "Permission denied")
+        with mock.patch.object(pathlib.Path, "read_text", hidden), mock.patch.object(g.os, "stat", stat), self.assertRaises(g.Stop): g.load_settings()
+
+    def test_the_report_names_what_would_be_signalled_and_how_long_sessions_have_been_open(self):
+        self.go(apply=False); rc, out = self.go(apply=False, now=T0 + 3600)
+        self.assertRegex(out, r"TERM\s+300\s+node\s+" + re.escape(f"{self.ws}/project/gone")); self.assertRegex(out, r"201\s+open\s+\d+ (min|h|d)")
+        self.assertEqual((g.span(5), g.span(119), g.span(120), g.span(2879), g.span(2880)), ("5 min", "119 min", "2 h", "47 h", "2 d"))
+        self.assertEqual(g.age_minutes("Tue Dec 22 10:00:00 2026", g.dt.datetime(2026, 12, 22, 11, 30).timestamp()), 90)
+
     def test_a_failed_signal_is_not_counted_as_asked(self):
         self.go()
         def gone(a): raise ProcessLookupError()
@@ -250,27 +325,43 @@ class Install(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup); self.base = pathlib.Path(tmp.name).resolve()
         (self.base / "runner").mkdir(); self.calls = []
         env = {"AGENTIC_FLOW_CONFIG": str(self.base / "config.json"), "ORCA_USER_DATA_PATH": str(self.base / "runner"), "HOME": str(self.base)}
-        self.rc = 0
+        self.rc = 0; self.still = False
         def fake(cmd, **kw):
-            self.calls.append(list(cmd)); return subprocess.CompletedProcess(cmd, self.rc if "bootstrap" in cmd else 0, "", "nope")
+            self.calls.append(list(cmd))
+            if "print" in cmd: return subprocess.CompletedProcess(cmd, 0 if self.still else 113, "", "")
+            return subprocess.CompletedProcess(cmd, self.rc if "bootstrap" in cmd else 0, "", "nope")
         for patch in (mock.patch.dict(os.environ, env), mock.patch.object(g.subprocess, "run", fake), mock.patch.object(g.pathlib.Path, "home", lambda: self.base)):
             patch.start(); self.addCleanup(patch.stop)
         self.plist = self.base / "Library/LaunchAgents/com.morphe.agentic-flow.guard.plist"
 
     def test_mac_install_uninstall_and_status(self):
         out = []
-        with mock.patch.object(g.af, "SYSTEM", "Darwin"):
-            g.install(out.append)
+        with mock.patch.object(g.af, "SYSTEM", "Darwin"), mock.patch.dict(os.environ, {"AGENTIC_FLOW_CONFIG": "rel/config.json"}):
+            os.makedirs(self.base / "rel", exist_ok=True)
+            with contextlib.chdir(self.base): g.install(out.append)
             d = plistlib.loads(self.plist.read_bytes())
             self.assertEqual(d["ProgramArguments"][1:], [str(HERE.parent / "guard.py"), "--apply", "--quiet"]); self.assertEqual(d["StartInterval"], 600)
-            self.assertEqual(d["EnvironmentVariables"]["ORCA_USER_DATA_PATH"], str(self.base / "runner")); self.assertEqual(d["EnvironmentVariables"]["AGENTIC_FLOW_CONFIG"], str(self.base / "config.json"))
-            self.assertEqual([c[:2] for c in self.calls], [["launchctl", "bootout"], ["launchctl", "bootstrap"]])
+            self.assertEqual(d["EnvironmentVariables"]["ORCA_USER_DATA_PATH"], str(self.base / "runner"))
+            self.assertEqual(d["EnvironmentVariables"]["AGENTIC_FLOW_CONFIG"], str(self.base / "rel/config.json"))   # a relative setting is pinned down
+            self.assertEqual([c[:2] for c in self.calls], [["launchctl", "bootout"], ["launchctl", "print"], ["launchctl", "bootstrap"]])
+            self.assertTrue(self.calls[0][2].endswith("/com.morphe.agentic-flow.guard"))
             g.status(out.append); self.assertIn("installed: yes", "\n".join(out))
-            g.uninstall(out.append); self.assertFalse(self.plist.exists()); self.assertEqual(self.calls[-1][:2], ["launchctl", "bootout"])
+            g.uninstall(out.append); self.assertFalse(self.plist.exists()); self.assertEqual([c[1] for c in self.calls[-2:]], ["bootout", "print"])
             g.uninstall(out.append); self.assertIn("not installed", out[-1])
             self.rc = 5
             with self.assertRaises(g.Stop): g.install(out.append)
             self.assertFalse(self.plist.exists())
+
+    def test_a_schedule_that_will_not_unload_is_not_reported_as_removed(self):
+        with mock.patch.object(g.af, "SYSTEM", "Darwin"):
+            g.install(lambda *_: None); self.still = True
+            with self.assertRaises(g.Stop): g.uninstall(lambda *_: None)
+            self.assertTrue(self.plist.exists())                       # left in place, so it can still be seen and removed
+            before = self.plist.read_bytes()
+            with self.assertRaises(g.Stop): g.install(lambda *_: None)
+            self.assertEqual(self.plist.read_bytes(), before); self.assertNotIn("bootstrap", [c[1] for c in self.calls[3:]])
+            self.plist.unlink(); out = []
+            with self.assertRaises(g.Stop): g.uninstall(out.append)    # loaded with its file gone is still not "not installed"
 
     def test_elsewhere_install_changes_nothing_and_prints_the_cron_line(self):
         out = []
