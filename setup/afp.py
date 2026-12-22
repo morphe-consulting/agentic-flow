@@ -17,7 +17,7 @@
     afp overnight on|off|status    let the bots run outside working hours, until the next working day
     afp hours [--apply|--restore]  put the working-hours gate on this machine's automations (dry run by default)
     afp connectors [PROJECT]       walk through each bot's connectors
-    afp workflow ...               the development workflow: init, loop, review, cleanup, models, switch, skills check
+    afp workflow ...               the development workflow: init, loop, review, cleanup, models, switch, skills check|own
     afp uninstall [--purge]        take out the Stop hook and the afp command (--purge: the settings too)
 
 Settings are saved per machine, outside the repository (afp config show prints where). Nothing here
@@ -27,6 +27,7 @@ import sys
 if sys.argv[1:2] == ["workflow"] and "skills" in sys.argv[2:4]:
     # `skills check` writes nothing, also when the folder it checks is this checkout: no bytecode files
     # for the modules imported below, nor (through the environment) for the workflow command it runs.
+    # `skills own` goes the same way; it writes only links in the project's two skill folders.
     import os
     sys.dont_write_bytecode = True
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -1100,6 +1101,7 @@ def cmd_workflow(a):
         say("  switch [--check|--yes|--undo]       move this machine from an earlier checkout to workflow/")
         say("  models [--refresh]                  which Codex version each tier (astra, sol, luna) means here")
         say("  skills check PROJECT                whether a project's skills are its own and committed (changes nothing)")
+        say("  skills own PROJECT [--dry-run] [--drop-workflow-links]   pair a project's own skills, remove the workflow's links")
         return 0
     args[0] = WORKFLOW_ALIASES.get(args[0], args[0])
     if args[0] == "skills" and kind == "earlier":
@@ -1198,7 +1200,7 @@ def main():
     c.add_argument("key", nargs="?"); c.add_argument("value", nargs="?")
     cn = sub.add_parser("connectors", help="walk through each bot's connectors to the chosen tools")
     cn.add_argument("project", nargs="?", help="only this project")
-    wf = sub.add_parser("workflow", help="the development workflow in this clone (init, loop, globals, review, cleanup, skills check)")
+    wf = sub.add_parser("workflow", help="the development workflow in this clone (init, loop, globals, review, cleanup, skills check, skills own)")
     wf.add_argument("args", nargs=argparse.REMAINDER)
     for name, text in (("pace", "the pacer: how fast the bots may start work now, and why (--refresh, --json)"),
                        ("overnight", "let the bots run outside working hours: on [--project NAME] [--until TIME] | off | status"),
