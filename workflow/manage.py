@@ -771,22 +771,19 @@ def make_folder(path):
 
 def plan_copy(base, classified, marker, set_aside):
     # The copy's part of the plan, or the obstacles: every one found, since the copy is all or nothing.
-    part = {'list': [], 'copy': [], 'sources': {}, 'aside': [], 'purge': [], 'notice': False, 'text': None, 'stray': []}
+    part = {'list': [], 'copy': [], 'sources': {}, 'aside': [], 'purge': [], 'unlink': [], 'notice': False, 'text': None, 'stray': []}
     obstacles = []
-    if marker: names = marker
-    else:
-        try: names = sorted(name for name in os.listdir(ROOT/'skills') if name.startswith('bmad-'))
-        except OSError: names = []
-        if not names: return None, [f"the workflow has no BMAD skills to copy ({ROOT/'skills'})"]
+    source = ROOT/'skills'; names = marker or []
+    if source.is_symlink() or not source.is_dir():   # never read through a link: what is copied is this workflow's own
+        obstacles.append(f"the workflow's skills folder is a symlink or not a folder ({source})")
+    elif not marker:
+        try: names = sorted(name for name in os.listdir(source) if name.startswith('bmad-'))
+        except OSError as error: obstacles.append(f"the workflow's skills folder cannot be read ({source}: {error.strerror or error})")
+        else:
+            if not names: obstacles.append(f"the workflow has no BMAD skills to copy ({source})")
     for name in names:
-        if _kind_of(classified, COPY_TO, name) == 'real': continue   # done, in an earlier run
+        # Each check is made for every listed name, whatever the others found: the refusal names all of it.
         temporary = f'{COPY_TO}/{TMP_PREFIX}{name}'
-        try: part['sources'][name] = source_files(name)
-        except ValueError as why: obstacles.append(f"the workflow's skill {name} {why}"); continue
-        for folder in SKILL_FOLDERS:
-            kind = _kind_of(classified, folder, name)
-            if os.path.lexists(base/folder/name) and kind != 'installer-link':
-                obstacles.append(f"{folder}/{name} is taken ({kind or 'not a skill'})")
         if os.path.lexists(base/temporary):
             if marker:   # the interrupted run's own, if it is what that run would have left
                 if (base/temporary).is_symlink() or not (base/temporary).is_dir(): obstacles.append(f'{temporary} is not a folder')
@@ -794,6 +791,16 @@ def plan_copy(base, classified, marker, set_aside):
             elif set_aside: part['aside'].append(temporary)
             else: obstacles.append(f'{temporary} exists and no interrupted copy is on record '
                                    '(--set-aside-temporaries moves it into the record folder)')
+        if _kind_of(classified, COPY_TO, name) == 'real': continue   # done, in an earlier run
+        if not (source.is_symlink() or not source.is_dir()):
+            try: part['sources'][name] = source_files(name)
+            except ValueError as why: obstacles.append(f"the workflow's skill {name} {why}")
+        for folder in SKILL_FOLDERS:
+            kind = _kind_of(classified, folder, name)
+            if os.path.lexists(base/folder/name) and kind != 'installer-link':
+                obstacles.append(f"{folder}/{name} is taken ({kind or 'not a skill'})")
+            elif folder == COPY_TO and kind == 'installer-link':   # goes when the copy is put in its place: part of the plan
+                part['unlink'].append({'path': f'{folder}/{name}', 'was': os.readlink(base/folder/name)})
         part['copy'].append(name)
     part['list'] = names
     part['text'] = notice_text()
@@ -841,7 +848,7 @@ def plan_own(project, drop=False, set_aside=False):
     # resume: a copy was begun and its list is the marker. copy: nothing of BMAD is the project's own. own: 0d2a.
     mode = 'resume' if marker else 'own' if owns else 'copy'
     plan = {'project': str(base), 'owns': owns, 'mode': mode, 'create': [], 'replace': [], 'remove': [], 'blocked': [], 'held': [],
-            'list': [], 'copy': [], 'sources': {}, 'aside': [], 'purge': [], 'notice': False, 'text': None, 'stray': []}
+            'list': [], 'copy': [], 'sources': {}, 'aside': [], 'purge': [], 'unlink': [], 'notice': False, 'text': None, 'stray': []}
     if mode != 'own':
         part, obstacles = plan_copy(base, classified, marker, set_aside)
         if obstacles: return {'refused': obstacles}
@@ -869,6 +876,7 @@ def plan_own(project, drop=False, set_aside=False):
             else: plan['create'].append({'path': path, 'link': text, 'after': name if name in plan['copy'] else None})
     for folder in SKILL_FOLDERS:   # a pipe, socket or device directly in a skill folder: the check cannot read it either
         for item in (sorted(os.scandir(base/folder), key=lambda e: e.name) if (base/folder).is_dir() else []):
+            if mode != 'own' and item.name.startswith(TMP_PREFIX): continue   # set aside, deleted, or named as left alone
             if not (item.is_symlink() or item.is_dir(follow_symlinks=False) or item.is_file(follow_symlinks=False)):
                 plan['blocked'].append({'path': f'{folder}/{item.name}', 'why': 'not a file, folder or link'})
     if plan['held']:   # nothing at all is changed until the owner says the workflow's BMAD links may go
@@ -887,9 +895,10 @@ def print_own_plan(plan, out=print):
             out(f"  {title} ({len(plan[key])}):")
             for line in sorted(show(item) for item in plan[key]): out(f"    {line}")
     for key, show in lines:
-        if plan[key]:   # every entry, one to a line: nothing is changed that was not shown
-            out(f"  {key} ({len(plan[key])}):")
-            for line in sorted(show(item) for item in plan[key]): out(f"    {line}")
+        items = plan[key] + (plan['unlink'] if key == 'remove' else [])   # a link a copied skill takes the place of is removed too
+        if items:   # every entry, one to a line: nothing is changed that was not shown
+            out(f"  {key} ({len(items)}):")
+            for line in sorted(show(item) for item in items): out(f"    {line}")
     if plan['mode'] != 'own' and plan['notice']: out(f"  write the licence notice: {NOTICE}")
     if plan['mode'] == 'resume': out(f"  finish the interrupted copy of {len(plan['list'])} skill(s): remove {OWN_MARKER}")
     for rel in plan['stray']: out(f"  left as it is: {rel} (not this command's; git add would include it)")
@@ -928,7 +937,10 @@ def skills_own(project, dry_run=False, drop=False, set_aside=False):
     def link(item):
         nonlocal step
         if 'was' in item: step = ('replace', item['path']); writer.replace_link(base/item['path'], item['link'])
-        else: step = ('create', item['path']); make_folder((base/item['path']).parent); writer.create_link(base/item['path'], item['link'])
+        else:
+            step = ('create', item['path'])
+            if copying: make_folder((base/item['path']).parent)
+            writer.create_link(base/item['path'], item['link'])
     try:
         for rel in plan['aside']: step = ('set aside', rel); writer.set_aside(base/rel)
         for rel in plan['purge']: step = ('delete', rel); shutil.rmtree(base/rel)   # follows no link inside it
