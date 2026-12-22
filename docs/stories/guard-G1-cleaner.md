@@ -1,7 +1,44 @@
-# Story G1: the machine guard stops leftovers and closes idle agent sessions
+# Story G1: the machine guard stops leftovers and reports idle agent sessions (revision 2)
 
 Repository: `morphe-consulting/agentic-flow`. Base: `main` at `c1c10bd`.
 Process: the one in `README.md` ("Process from Story 0c on").
+
+## Revision 2 (after the one grooming round; these override the text below where they differ)
+
+Both grooming passes said not ready: the first definition could stop live work. Settled on the cautious side:
+
+- R1. **Split.** This story stops leftovers and only reports idle sessions. Closing idle sessions (C3) is
+  dropped here and becomes its own story after one session has been closed by hand and seen to reopen.
+  There is no `guard.close_idle_sessions` setting.
+- R2. **Any agent protects.** Every Claude or Codex process, however started (the runner, tmux, launchd, by
+  hand, through node), protects itself, everything below it, and every worktree those work in or name in
+  a command. An agent of this user whose working folder cannot be read stops the run.
+- R3. **A leftover** must: be this user's; have no terminal; work (by its working folder, never by what its
+  command names) in a worktree; hang by a chain of this user's processes from an orphan whose parent is
+  the first process; that orphan itself works in a worktree; none of the chain is protected; none of
+  those worktrees is busy; and nothing it runs works in a busy worktree.
+- R4. **Never a leftover, nor anything below it:** a process with a terminal; tmux, screen, mosh, ssh,
+  sshd, ssh-agent, login, the runner and its daemon and `orca-provider-exec`, git's fsmonitor, docker,
+  colima, postgres, redis; a command matching `guard.keep`; the guard itself and what started it. The
+  worktrees such processes work in are busy.
+- R5. **Signals.** Before signalling, the machine is read a second time and the decision made again; only
+  what both agree on is signalled, and each process's start time is read once more just before. A
+  leftover is asked (SIGTERM), and killed (SIGKILL) only when it was asked at least five minutes earlier
+  and is still a leftover. The record keeps when it was asked; leaving the leftover list clears both
+  times. A signal that fails is not recorded as asked.
+- R6. **Idle (report only):** samples no more than 25 minutes apart covering the whole window, the same
+  set of processes throughout, CPU never falling, under 20 seconds used.
+- R7. **Settings fail closed.** A settings file that cannot be read stops the run (the defaults would drop
+  the keep list). Workspace folders that are the home folder or above it are refused. Minutes are numbers
+  from 5 to 1440.
+- R8. **Install.** The launch agent carries `ORCA_USER_DATA_PATH`, `AGENTIC_FLOW_CONFIG` and
+  `XDG_CONFIG_HOME` when set at install, so the scheduled run reads what the manual one reads.
+  `afp uninstall` removes it. If `launchctl` refuses, nothing stays installed.
+- R9. **Found while building:** `afp hours --apply` (and any first argument starting with a dash to
+  `pace`, `overnight`, `hours`) was refused by the command line. Fixed for all four.
+- Evidence: run against the process list saved on the machine at the failure (1,506 processes), the rule
+  lists 146 leftovers, the same 146 that were stopped by hand that day, and none in a worktree with a live
+  session.
 
 ## Why
 
