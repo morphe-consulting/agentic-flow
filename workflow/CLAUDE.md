@@ -11,8 +11,10 @@ a tested migration; a local status file is a generated mirror of the tracker, ne
 second authority.
 Keep this project's architecture, commands, account IDs, deployment restrictions,
 and documentation source of truth. Humans retain merge and acceptance authority.
-Read both AGENTS.md and CLAUDE.md when present. For shared BMAD skills prefer
-`skills` and apply this project's `_bmad/custom` overrides.
+Read both AGENTS.md and CLAUDE.md when present. For BMAD skills use the ones installed
+in this project (`.claude/skills`, `.agents/skills`) and apply this project's
+`_bmad/custom` overrides. Only where the project has no BMAD skills at all, use the
+workflow's copy at `skills`.
 Use `agentic-flow qa <output.json> <prompt>` for independent code review.
 When EXECUTABLE_QA_SESSION=1, review directly and never recursively launch QA.
 <!-- executable-workflow:end -->

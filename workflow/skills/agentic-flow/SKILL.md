@@ -7,8 +7,10 @@ Read `~/.local/share/executable-workflow/POLICY.md`.
 
 For a new project, run `afp workflow init <absolute-project-root>` before
 implementation. Existing project context and customizations are preserved. Use
-the installed shared BMAD skill baseline under this skill's parent directory,
-resolving project-root to the actual target, never to the shared skill directory.
+the BMAD skills installed in the target project (`.claude/skills`, `.agents/skills`)
+and treat that set as complete; only where the project has no BMAD skills at all, use
+the copy beside this skill. Resolve project-root to the actual target, never to the
+shared skill directory.
 
 Either tool can implement. After implementation and relevant checks, run
 `afp workflow review <absolute-output.json> <review-prompt>` from the project.
