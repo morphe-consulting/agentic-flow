@@ -53,7 +53,7 @@ L2. **Refusals, exit 3, nothing written, no `backups/` folder,** each with one l
 `skills_refusal` gives; either skill folder or an entry in it could not be read (the classification
 reports an error); the marker exists (a copy was interrupted; that is 0d2b's to finish); the project is
 inside a git work tree whose `core.symlinks` is `false`; the workflow's `backups` folder, where changes
-are recorded, is a symlink or not a folder.
+are recorded, is a symlink or not a folder, or the record for this run cannot be started there.
 
 L3. **A project that does not own its BMAD skills is left exactly as it is.** The command says it has no
 BMAD skills of its own and that copying the workflow's into a project is not available yet, and exits 1.
@@ -85,13 +85,15 @@ no `backups/` folder, and exits as the first did unless that was a failure.
 L9. **Exit 1:** L3; L4's hold; a step that failed; and, after the run, any reason `skills check` would
 give other than those about git and the commit (a blocked name shows as `unpaired`; also `obstruction`,
 `differs`, `nested-outside-link`, `nested-repository`, `inspection-failed`).
-The command names them. Whether the result is committed does not affect this command's exit.
+A special file directly in a skill folder is blocked and gives exit 1 too. The command names them. Whether the result is committed does not affect this command's exit.
 
 L10. **Plan and dry run.** The command prints its plan before writing: every link to create, to replace
 (with the former text) and to remove, and every name blocked or held, however many. `--dry-run` prints the same plan,
 writes nothing at all, and returns the exit code the run would have without a failed step.
 
-L11. **Steps, failures and the record.** A replacement is: remove the link, then create the paired link.
+L11. **Steps, failures and the record.** The manifest is opened in a new folder of its own before the first
+link is touched (nothing existing is reused or followed) and rewritten after every change; if it cannot be
+brought up to date, the changes made are printed and the exit is 1. A replacement is: remove the link, then create the paired link.
 No sibling file is used. If a step fails, the command stops, names it and exits 1; what was done stays
 done. The manifest written at the end holds exactly what persisted: a link created (path, text), a link
 replaced (path, former text, new text), a link removed (path, former text); a replacement whose second

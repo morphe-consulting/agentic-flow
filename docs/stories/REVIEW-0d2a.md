@@ -51,16 +51,20 @@ the second commit does about each:
    full before-and-after difference in both directions; the failure test states the whole expected
    difference: four removals, one replacement, and the failed replacement as a removal.
 
-Test evidence (cloud workspace, Python 3.13, git 2.43): `cd workflow && python3 -m unittest discover
--s tests -p 'test_*.py'` ran 174 tests with one failure, `test_no_machine_specific_home_paths_are_tracked`,
-which fails identically on the base revision in a container whose home is /root. 22 of the 174 are new
-(class `SkillsOwn`). Mutation checks rerun on the second commit, 28 in all: 27 failed a test, among them
-one for each of findings 1 to 4 and four against the new helper (a stray folder, a folder mode change, a
-removed obstruction, an unrecorded removal); the one survivor is an early return in `plan_own` that
-`skills_own` repeats. No JavaScript changed, so the Node suite was not rerun.
+Review 2 (HALT_REWORK, safety, 6 findings). Under the lighter process a second rejection goes to the owner,
+who chose on 2026-12-22 to have all six fixed and then to decide on the merge without a third review. The
+third commit:
+1. and 2. The record is opened before the first change, in a folder made exclusively for the run, with
+   the manifest created without following anything; it is rewritten after every change. If it cannot be
+   opened, exit 3 and nothing is changed; if it cannot be updated, the changes made are printed.
+3. A special file directly in a skill folder is listed as blocked and gives exit 1, in the dry run too.
+4. The failure message names the step and the link in the project.
+5. Runs that must not write are compared complete, folders included; a fixture without `.agents` covers a
+   dry run, a refusal, a hold and a project without its own BMAD skills.
+6. Every writing run in the tests is given the whole difference it expects and fails on any other.
 
-Grooming record: one round on the unsplit Story 0d2 (Claude not ready, size 5; Codex not ready, size 8,
-split). The owner chose the split on 2026-12-22 and a lighter process for it: no second grooming round,
-the implementer's own verification, then this review. A second rejection goes to the owner.
+Test evidence after the third commit (cloud workspace, Python 3.13, git 2.43): 178 tests, one failure,
+`test_no_machine_specific_home_paths_are_tracked` (home is /root there). 26 are new. Mutation checks: 37,
+of which 36 failed a test; the survivor is an early return in `plan_own` that `skills_own` repeats.
 
-Rework count in this cycle: 1. Changed files: 6.
+Rework count in this cycle: 2. Changed files: 6. No third review was run.
