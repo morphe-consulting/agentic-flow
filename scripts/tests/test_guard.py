@@ -353,6 +353,8 @@ class Reading(unittest.TestCase):
         self.assertEqual((procs[0]["cpu"], procs[0]["comm"], procs[0]["cmd"], procs[0]["start"]), (93784.5, "/Applications/My App/bin/claude", "/Applications/My App/bin/claude --resume  x", "Tue Dec 22 10:00:01 2026"))
         self.assertEqual((procs[1]["tty"], procs[1]["start"], procs[1]["cpu"]), ("ttys001", "Mon Dec 7 09:08:07 2026", 1.25))
         self.assertEqual(g.program(procs[0]), "claude"); self.assertTrue(g.is_agent(procs[0])); self.assertFalse(g.is_agent(procs[1]))
+        nobody = g.parse_ps("  561     1    -2 ??       Tue Dec 15 05:29:16 2026       0:07.11 /usr/sbin/distnoted agent\n", {})   # as the mini printed it
+        self.assertEqual((nobody[0]["uid"], nobody[0]["pid"], nobody[0]["cmd"]), (-2, 561, "/usr/sbin/distnoted agent"))
         with self.assertRaises(g.Stop): g.parse_ps("garbage line\n", {})
         with self.assertRaises(g.Stop): g.parse_ps("", {})
         self.assertEqual(g.parse_cwd("p12\nfcwd\nn/a b/c\np13\nfcwd\nn/d\n"), {12: "/a b/c", 13: "/d"})
