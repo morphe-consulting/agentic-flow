@@ -21,6 +21,17 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    env:
+      # The tests make their own repositories. The runner's own git settings must not leak into them:
+      # git-lfs registers filters machine-wide, which the worktree clean-up refuses by design, and git's
+      # background maintenance changes a repository while a test compares it before and after.
+      GIT_CONFIG_GLOBAL: /dev/null
+      GIT_CONFIG_NOSYSTEM: "1"
+      GIT_CONFIG_COUNT: "2"
+      GIT_CONFIG_KEY_0: gc.auto
+      GIT_CONFIG_VALUE_0: "0"
+      GIT_CONFIG_KEY_1: maintenance.auto
+      GIT_CONFIG_VALUE_1: "false"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
