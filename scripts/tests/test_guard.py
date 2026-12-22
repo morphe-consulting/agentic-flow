@@ -254,6 +254,21 @@ class Run(unittest.TestCase):
                     with self.assertRaises(g.Stop): g.snapshot()
                 else: self.assertEqual(g.snapshot()[0]["cwd"], "/tmp")
 
+    def test_an_agent_that_ended_between_the_two_readings_is_dropped_and_one_still_there_is_kept(self):
+        done = lambda rc, out="", err="": subprocess.CompletedProcess([], rc, out, err)
+        ps = ("    7     1   501 ??       Mon Dec  7 09:08:07 2026        0:01.25 node a b\n"
+              "    8     1   501 ??       Mon Dec  7 09:08:08 2026        0:01.25 claude --resume\n")
+        first = [done(0, "    7 node\n    8 claude\n"), done(0, ps), done(1, "p7\nfcwd\nn/tmp\n")]
+        def snap(*recheck):
+            answers = iter(first + list(recheck))
+            with mock.patch.object(g, "_run", lambda cmd: next(answers)), mock.patch.object(g.os, "getuid", lambda: 501):
+                return [p["pid"] for p in g.snapshot()]
+        self.assertEqual(snap(done(1)), [7])                                                        # gone: dropped
+        self.assertEqual(snap(done(0, "8\n"), done(0, "Mon Dec  7 09:08:08 2026\n")), [7, 8])     # still there: kept, and classify stops the run
+        with self.assertRaises(g.Stop): snap(done(0, "8\n"), done(0, "Tue Dec  8 01:01:01 2026\n"))   # its id is another process now
+        with self.assertRaises(g.Stop): snap(done(2))                                               # the re-check itself failed
+        with self.assertRaises(g.Stop): snap(done(1, "", "ps: error"))
+
     def test_a_stop_part_way_says_how_many_signals_went_out(self):
         two = lambda: self.procs() + [P(310, 1, "node y.js", f"{self.ws}/project/zzz")]
         self.go(take=two); n = []
@@ -456,6 +471,58 @@ class ThroughAfp(unittest.TestCase):
             with mock.patch.dict(os.environ, {"AGENTIC_FLOW_CONFIG": str(cfg)}), mock.patch.object(afp.subprocess, "run", fake), mock.patch.object(afp.af, "HOME", base), contextlib.redirect_stdout(io.StringIO()) as said:
                 self.assertEqual(afp.cmd_uninstall(argparse.Namespace(purge=True)), 1)
             self.assertTrue(cfg.exists()); self.assertTrue(shim.exists()); self.assertEqual(len(calls), 1); self.assertIn("nothing else was removed", said.getvalue())
+
+    def test_afp_update_moves_between_channels_only_when_asked_and_only_when_clean(self):
+        import importlib.util, argparse
+        sys.path.insert(0, str(HERE.parent))
+        spec = importlib.util.spec_from_file_location("afp_for_channel_test", self.AFP); afp = importlib.util.module_from_spec(spec); spec.loader.exec_module(afp)
+        def go(channel, branch="main", dirty="", fail=None, upstream=None):
+            calls = []
+            def fake(cmd, **kw):
+                cmd = [str(c) for c in cmd]; calls.append(cmd[3:] if cmd[:2] == ["git", "-C"] else cmd)
+                moved = ["checkout", "-B"] in [c[:2] for c in calls] or any(c[0] == "branch" for c in calls)
+                out = (upstream or f"origin/{channel if moved and channel else branch}") + "\n" if "@{u}" in cmd else branch + "\n" if "--abbrev-ref" in cmd else dirty if "--porcelain" in cmd else ""
+                return subprocess.CompletedProcess(cmd, 1 if fail and fail in cmd else 0, out, "")
+            said = io.StringIO()
+            with mock.patch.object(afp.subprocess, "run", fake), mock.patch.object(afp, "cmd_install", lambda a: 0), mock.patch.object(afp, "workflow_models", lambda *a, **k: None), contextlib.redirect_stdout(said):
+                rc = afp.cmd_update(argparse.Namespace(cmd="update", channel=channel))
+            return rc, calls, said.getvalue()
+        changed = lambda calls: [c for c in calls if c[0] in ("checkout", "branch", "pull")]
+        rc, calls, said = go(None); self.assertEqual(rc, 0); self.assertEqual(changed(calls), [["pull", "--ff-only"]]); self.assertIn("follows main: every merge", said)
+        rc, calls, said = go("stable"); self.assertEqual(rc, 0); self.assertIn("follows stable: releases only", said)
+        self.assertEqual([c for c in calls if c[0] in ("fetch", "checkout", "pull")], [["fetch", "origin", "stable"], ["checkout", "-B", "stable", "--track", "origin/stable"], ["pull", "--ff-only"]])
+        for case in (dict(dirty=" M README.md\n"), dict(fail="--porcelain"), dict(fail="fetch")):          # dirty, status failed, branch not on origin
+            rc, calls, said = go("stable", **case); self.assertEqual(rc, 1, case); self.assertEqual(changed(calls), [], case)
+        rc, calls, said = go("stable", branch="HEAD", fail="fetch"); self.assertEqual(rc, 1); self.assertEqual(changed(calls), [])   # at a tag: not moved to main on the way
+        rc, calls, said = go(None, branch="HEAD"); self.assertIn(["checkout", "-B", "main", "--track", "origin/main"], calls)       # at a tag with no channel named: main, as before
+        rc, calls, said = go("stable", branch="stable", upstream="origin/main")                                                      # a branch named stable that follows main
+        self.assertIn(["branch", "--set-upstream-to=origin/stable", "stable"], calls)
+        rc, calls, said = go("stable", branch="stable", upstream="origin/main", fail="merge-base")                                    # and holds commits the channel does not
+        self.assertEqual(rc, 1); self.assertEqual(changed(calls), []); self.assertIn("holds commits that are not on origin/stable", said)
+        rc, calls, said = go(None, branch="stable", upstream="origin/main"); self.assertIn("follows main: every merge", said); self.assertNotIn("releases only", said)
+        rc, calls, said = go(None, branch="feature", upstream="origin/feature"); self.assertIn("neither releases nor main", said)
+
+    def test_a_stable_branch_ahead_of_the_release_is_refused_in_a_real_repository(self):
+        import importlib.util, argparse
+        spec = importlib.util.spec_from_file_location("afp_for_real_channel_test", self.AFP); afp = importlib.util.module_from_spec(spec); spec.loader.exec_module(afp)
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp); env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+            def git(cwd, *args):
+                r = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", *args], cwd=cwd, capture_output=True, text=True, env=env)
+                self.assertEqual(r.returncode, 0, r.stderr); return r.stdout.strip()
+            origin = base / "origin"; origin.mkdir(); git(origin, "init", "-q"); (origin / "f").write_text("1"); git(origin, "add", "-A"); git(origin, "commit", "-qm", "release")
+            git(origin, "branch", "stable"); (origin / "f").write_text("2"); git(origin, "commit", "-qam", "unreleased")
+            clone = base / "clone"; git(base, "clone", "-q", str(origin), str(clone)); git(clone, "checkout", "-q", "-b", "stable", "--track", "origin/main")   # named stable, holding main
+            head = git(clone, "rev-parse", "HEAD")
+            with mock.patch.object(afp, "REPO", clone), mock.patch.object(afp, "cmd_install", lambda a: 0), mock.patch.object(afp, "workflow_models", lambda *a, **k: None), \
+                 mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}), contextlib.redirect_stdout(io.StringIO()) as said:
+                rc = afp.cmd_update(argparse.Namespace(cmd="update", channel="stable"))
+                self.assertEqual(rc, 1, said.getvalue()); self.assertNotIn("releases only", said.getvalue())
+                self.assertEqual((git(clone, "rev-parse", "HEAD"), git(clone, "rev-parse", "--abbrev-ref", "@{u}")), (head, "origin/main"))   # left exactly as it was
+                git(clone, "checkout", "-q", "main")
+                rc = afp.cmd_update(argparse.Namespace(cmd="update", channel="stable"))                                                  # from main: moved to the released commit
+                self.assertEqual(rc, 0, said.getvalue()); self.assertEqual(git(clone, "rev-parse", "HEAD"), git(origin, "rev-parse", "stable"))
+                self.assertIn("follows stable: releases only", said.getvalue())
 
 
 if __name__ == "__main__":

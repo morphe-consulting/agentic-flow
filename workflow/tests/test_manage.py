@@ -434,6 +434,9 @@ class Portability(unittest.TestCase):
     def test_no_machine_specific_home_paths_are_tracked(self):
         import subprocess
         home=str(Path.home())
+        # A home folder such as /root is one short word that ordinary text also holds (`{project-root}/root`,
+        # `/root` in examples), so it identifies no machine: only a home under /Users or /home is searched for.
+        if len(Path(home).parts)<3: self.skipTest(f'{home} is not a personal home folder')
         found=subprocess.run(['git','grep','-l','-I','-F',home],cwd=SOURCE,capture_output=True,text=True).stdout.split()
         self.assertEqual(found,[])
 
@@ -444,6 +447,15 @@ import io
 import stat
 import sys
 from unittest import mock
+
+def _git_settled(project):
+    # Since git 2.47 a commit may leave maintenance running in the background for a moment (macOS runners
+    # show it). It holds a lock file; a before-and-after comparison must start after it has finished.
+    import time
+    for _ in range(200):
+        locks=[p for p in Path(project).rglob('maintenance.lock')]+[p for p in Path(project).rglob('gc.pid')]
+        if not locks: return
+        time.sleep(0.05)
 
 def _snapshot(top):
     # Names, kinds, modes, link texts and bytes of everything under top, following no link.
@@ -534,6 +546,7 @@ class SkillsCase(unittest.TestCase):
                 doc=project/folder/name/'SKILL.md'
                 if os.path.isfile(doc) and not os.path.islink(project/folder/name): tracked=tracked or doc
         if tracked: os.utime(tracked)   # stale stat data: a status-based check would rewrite the index here
+        _git_settled(project)
         before=(_snapshot(project),[_admin(a) for a in admin],os.path.lexists(m.ROOT/'backups'))
         report=m.skills_report(project)
         out=io.StringIO()
