@@ -46,12 +46,14 @@ Out: copying skills into a project (0d2b). `init`, the check's rules. The machin
 ## Acceptance criteria
 
 L1. **Command.** `agentic-flow skills own <project> [--dry-run] [--drop-workflow-links]`, also through
-`afp workflow` in both argument forms. Exit 3 for a refusal, 1 when anything in L9 applies, 0 otherwise.
+`afp workflow` in both argument forms. Both flags must be written out in full; an abbreviation is an error
+and changes nothing. Exit 3 for a refusal, 1 when anything in L9 applies, 0 otherwise.
 
 L2. **Refusals, exit 3, nothing written, no `backups/` folder,** each with one line: every refusal
 `skills_refusal` gives; either skill folder or an entry in it could not be read (the classification
 reports an error); the marker exists (a copy was interrupted; that is 0d2b's to finish); the project is
-inside a git work tree whose `core.symlinks` is `false`.
+inside a git work tree whose `core.symlinks` is `false`; the workflow's `backups` folder, where changes
+are recorded, is a symlink or not a folder.
 
 L3. **A project that does not own its BMAD skills is left exactly as it is.** The command says it has no
 BMAD skills of its own and that copying the workflow's into a project is not available yet, and exits 1.
@@ -70,8 +72,10 @@ L6. **Removal.** Every installer link whose name is real in neither folder is re
 workflow's own two, a workflow BMAD link (only with the flag, L4), and any other.
 
 L7. **Never touched:** real entries and everything in them, obstructions, plain files, dot-names, and
-everything outside the two skill folders. Every writing test compares all of that before and after
-(bytes, modes, link texts), with a sentinel outside the project that an obstruction points at.
+everything outside the two skill folders. Every writing test compares the whole project before and after
+(bytes, file and folder modes, link texts) and a sentinel folder outside it: only top-level links of the
+two skill folders may differ, and each test states which. Obstructions pointing at the sentinel are in
+the obstruction tests.
 
 L8. **Afterwards.** After a run that was not held and in which no step failed, no entry in either folder
 is an installer link or an in-project absolute link (by 0d1's Terms that kind always has the real skill
@@ -83,8 +87,8 @@ give other than those about git and the commit (a blocked name shows as `unpaire
 `differs`, `nested-outside-link`, `nested-repository`, `inspection-failed`).
 The command names them. Whether the result is committed does not affect this command's exit.
 
-L10. **Plan and dry run.** The command prints its plan before writing: links to create, to replace
-(with the former text) and to remove, and names blocked or held. `--dry-run` prints the same plan,
+L10. **Plan and dry run.** The command prints its plan before writing: every link to create, to replace
+(with the former text) and to remove, and every name blocked or held, however many. `--dry-run` prints the same plan,
 writes nothing at all, and returns the exit code the run would have without a failed step.
 
 L11. **Steps, failures and the record.** A replacement is: remove the link, then create the paired link.
@@ -113,6 +117,7 @@ exit codes, the commit step and what it removes, and no longer call it planned.
 ## Known and accepted
 
 - A project with no BMAD skills of its own gets nothing from this command until 0d2b.
+- The classification follows the project path as the caller spelled it, as 0d1's does.
 - `--dry-run` predicts the exit from the state before the run. In one corner it can say 0 where the run
   says 1: a relative link whose only target was a workflow link the run removes.
 - Two runs on one project at the same time are not guarded against.
