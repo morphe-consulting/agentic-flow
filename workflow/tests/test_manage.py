@@ -2173,6 +2173,11 @@ class SkillsMachine(SkillsCase):
             with contextlib.redirect_stdout(io.StringIO()): m.globals_setup(m.Writer())            # and set-up goes on linking: not retired
             self.assertTrue((m.HOME/self.C/'bmad-a').is_symlink())
             os.rmdir(self.state) if self.state.is_dir() and not self.state.is_symlink() else os.remove(self.state)
+    def test_a_file_that_is_not_ours_where_the_state_is_written_is_kept(self):
+        fresh=self.state.with_name('machine-skills.json.new')
+        for make in (lambda:fresh.write_text('someone else wrote this\n'),lambda:os.symlink(self.base/'gitconfig',fresh),lambda:fresh.mkdir()):
+            make();self.go('retire',expect=3);self.go('retire','--dry-run',expect=3);self.assertIn(f"{fresh} is not this command's file",self.output)
+            os.rmdir(fresh) if fresh.is_dir() and not fresh.is_symlink() else os.remove(fresh)
     def test_a_missing_machine_folder_counts_as_empty(self):
         shutil.rmtree(m.HOME/'.agents')
         self.go('check',expect=0);self.assertIn(f'{m.HOME}/{self.A}: 0 machine link(s)',self.output)
@@ -2231,9 +2236,11 @@ class SkillsMachine(SkillsCase):
         self.go('restore',expect=0,changes=back);self.assertEqual(_snapshot(m.HOME),self.made)
         self.assertEqual(self.manifests()[-1][-1],{'path':str(self.state),'existed':True,'state':'removed'})
         self.go('restore',expect=0);self.assertIn('nothing to change',self.output)                 # not retired, nothing missing
+        for folder in (self.C,self.A):
+            for name in ('bmad-a','bmad-b'): self.assertIn(f'    {m.HOME}/{folder}/{name} is already in place\n',self.output)   # every occupied path is named
         os.remove(m.HOME/self.C/'bmad-a');os.remove(m.HOME/self.A/'bmad-b');(m.HOME/self.A/'bmad-b').write_text('mine')
         self.go('restore',expect=0,changes={f'{self.C}/bmad-a':(None,('link',str(self.share/'skills/bmad-a')))})   # not retired: only what is missing
-        self.assertIn(f'{m.HOME}/{self.A}/bmad-b is taken and left as it is',self.output)
+        self.assertIn(f'    {m.HOME}/{self.A}/bmad-b is taken and left as it is\n',self.output);self.assertIn(f'    {m.HOME}/{self.A}/bmad-a is already in place\n',self.output)
     def test_restore_needs_set_up_from_this_checkout(self):
         self.go('retire',expect=0,changes=dict(self.links(),**self.retired()))
         other=self.base/'other-checkout';other.mkdir();os.remove(self.share);os.symlink(other,self.share)

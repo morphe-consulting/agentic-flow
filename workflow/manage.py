@@ -1152,6 +1152,11 @@ def skills_machine(action, projects=(), excepts=(), dry_run=False):
         if _folder_in_the_way(folder): reasons.append(f'{folder} is a symlink or not a folder, {what}')
     if action == 'retire':
         if survey['config_error']: reasons.append(survey['config_error'])
+        fresh = machine_state_file().with_name(MACHINE_STATE + '.new')   # only this command's own leftover may be replaced
+        if os.path.lexists(fresh):
+            try: ours = not fresh.is_symlink() and fresh.is_file() and fresh.read_bytes() == (json.dumps(RETIRED) + '\n').encode()
+            except OSError: ours = False
+            if not ours: reasons.append(f"{fresh} is not this command's file")
         wanted = [(text, os.path.realpath(os.path.expanduser(text))) for text in excepts]; used = set(); excepted = []
         for entry in survey['considered']:
             real = os.path.realpath(os.path.expanduser(entry['path'])) if entry['path'] else None
@@ -1206,10 +1211,11 @@ def skills_machine(action, projects=(), excepts=(), dry_run=False):
         sys.stdout.flush(); return 3
     names = sorted(s.name for s in (ROOT/'skills').iterdir() if s.name.startswith('bmad-') and (s/'SKILL.md').is_file())
     make = [(rel, name) for rel in MACHINE_FOLDERS for name in names if not os.path.lexists(HOME/rel/name)]
-    kept = [(rel, name) for rel in MACHINE_FOLDERS for name in names if os.path.lexists(HOME/rel/name)
-            and (name, os.readlink(HOME/rel/name) if (HOME/rel/name).is_symlink() else None) != (name, str(through/'skills'/name))]
+    kept = [(rel, name) for rel in MACHINE_FOLDERS for name in names if os.path.lexists(HOME/rel/name)]
     print(f"Plan: create {len(make)} machine link(s)" + ('; remove the retired state' if state == 'retired' else ''))
-    for rel, name in kept: print(f"    {HOME/rel/name} is taken and left as it is")
+    for rel, name in kept:   # every occupied path is named, and none is touched
+        there = (HOME/rel/name).is_symlink() and os.readlink(HOME/rel/name) == str(through/'skills'/name)
+        print(f"    {HOME/rel/name} " + ('is already in place' if there else 'is taken and left as it is'))
     if not make and state != 'retired':
         print('  nothing to change', flush=True); return 0
     writer = Writer(); failed = None; step = ('record', 'the changes')
