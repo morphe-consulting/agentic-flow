@@ -8,7 +8,8 @@
 // Launcher options (taken out before the rest goes to afp):
 //   --directory <path>   where the process repository lives (default ~/code/agentic-flow; a clone already at
 //                        ~/code/agentic-flow-process, the repository's earlier name, is used instead)
-//   --ref <tag|branch>   clone this branch or release tag instead of main (a tag cannot be updated with `update`)
+//   --ref <tag|branch>   clone this branch or release tag instead of the released one (`stable`); `--ref main`
+//                        follows every merge. A tag cannot be updated with `update`
 //   --repo <url>         clone from here (default: the team repository)
 //
 // It clones the repository if it is not there, finds Python 3.9 or later, then runs setup/afp.py with
@@ -39,6 +40,11 @@ function has(cmd) {
 
 function run(cmd, args, opts = {}) {
   return spawnSync(cmd, args, { stdio: 'inherit', ...opts }).status;
+}
+
+function remoteHasBranch(repo, name) {
+  const r = spawnSync('git', ['ls-remote', '--heads', repo, name], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  return r.status === 0 && r.stdout.split('\n').some((line) => line.trim().endsWith(`refs/heads/${name}`));
 }
 
 function findPython() {
@@ -89,7 +95,9 @@ function main() {
       return 1;
     }
     fs.mkdirSync(path.dirname(dir), { recursive: true });
-    ref = ref || 'main';   // a branch, so `afp update` can pull it forward later
+    // A branch, so `afp update` can pull it forward later. `stable` is moved to each release; `main` takes
+    // every merge. A repository without `stable` (a fork, an older copy) is cloned at `main`.
+    ref = ref || (remoteHasBranch(repo, 'stable') ? 'stable' : 'main');
     console.log(`Cloning the process repository (${ref}) into ${dir}`);
     let code = run('git', ['clone', '--branch', ref, repo, dir]);
     if (code !== 0 && has('gh')) {

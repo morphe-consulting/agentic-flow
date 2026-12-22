@@ -32,13 +32,14 @@ npx @morphe-consulting/agentic-flow
 
 You need first:
 
-- **Node 18 or later, git, and Python 3.11 or later.** On a new Mac: install Homebrew, then
+- **Node 18 or later (22 or later to install BMAD 7), git, and Python 3.11 or later.** On a new Mac: install Homebrew, then
   `brew install node python` (`xcode-select --install` brings git). The installer itself runs on
   Python 3.9; the development workflow needs 3.11.
 
 What the command does:
 
-1. Clones this repository's `main` branch to `~/code/agentic-flow`. `--directory <path>` puts it
+1. Clones this repository's `stable` branch, which moves only at a release, to `~/code/agentic-flow`.
+   `--ref main` follows every merge instead. `--directory <path>` puts it
    somewhere else. A clone that is already there is used as it is (so is one at
    `~/code/agentic-flow-process`, the repository's earlier name).
 2. Starts the guided set-up described below.
@@ -159,7 +160,7 @@ bot needs and how to add them.
 | Command | What it does |
 | --- | --- |
 | `afp status` | What is installed, signed in and configured, and what is missing. `--full` also checks the bots and automations |
-| `afp update` | Pull the latest process and apply anything new |
+| `afp update` | Pull the latest process and apply anything new. It says which branch the clone follows; `--channel stable` moves it to releases only, `--channel main` to every merge |
 | `afp install` | The guided set-up again; `--reconfigure` asks every question again |
 | `afp config show` / `get KEY` / `set KEY VALUE` | Read or change a saved answer, for example `afp config set limits.worker_limits static` |
 | `afp project setup PATH --name NAME` | Set a repository up and record the project |

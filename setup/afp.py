@@ -864,7 +864,18 @@ def cmd_update(a):
         subprocess.run(["git", "-C", str(REPO), "fetch", "origin", "main"])
         if subprocess.run(["git", "-C", str(REPO), "checkout", "-B", "main", "--track", "origin/main"]).returncode:
             bad("could not switch this clone from its release tag to main"); return 1
+    want = getattr(a, "channel", None)
+    if want and want != run(["git", "-C", str(REPO), "rev-parse", "--abbrev-ref", "HEAD"]).stdout.strip():
+        # Only on the owner's word: the bots on this machine read this clone live.
+        if run(["git", "-C", str(REPO), "status", "--porcelain"]).stdout.strip():
+            bad(f"this clone has local changes; commit or remove them before moving it to {want}"); return 1
+        if subprocess.run(["git", "-C", str(REPO), "fetch", "origin", want]).returncode \
+                or subprocess.run(["git", "-C", str(REPO), "checkout", "-B", want, "--track", f"origin/{want}"]).returncode:
+            bad(f"could not move this clone to {want}; it is unchanged or still on its earlier branch (git status shows which)"); return 1
+        ok(f"this clone now follows {want}")
     r = subprocess.run(["git", "-C", str(REPO), "pull", "--ff-only"])
+    now = run(["git", "-C", str(REPO), "rev-parse", "--abbrev-ref", "HEAD"]).stdout.strip()
+    say(f"  This clone follows {now}: " + {"stable": "releases only", "main": "every merge, released or not (afp update --channel stable follows releases)"}.get(now, "a branch of its own"))
     if r.returncode:
         bad("git pull failed (local changes or a diverged branch); fix that, then run  afp update  again")
         return 1
@@ -1324,6 +1335,7 @@ def main():
     s.add_argument("--full", action="store_true", help="also check the bots and automations")
     u = sub.add_parser("update", help="git pull, then apply anything new")
     u.add_argument("--install-missing", action="store_true")
+    u.add_argument("--channel", choices=["stable", "main"], help="follow releases (stable) or every merge (main) from now on")
     p = sub.add_parser("project", help="projects this machine runs")
     p.add_argument("action", choices=["setup", "add", "list", "remove", "discover"])
     p.add_argument("name", nargs="?", help="project name (add/remove), or the repository path (setup)")

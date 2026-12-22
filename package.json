@@ -1,6 +1,6 @@
 {
   "name": "@morphe-consulting/agentic-flow",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Set up a machine for the agentic delivery process: tools, sign-ins, settings, hours gate, pacer and hooks.",
   "bin": {
     "agentic-flow": "bin/cli.js"

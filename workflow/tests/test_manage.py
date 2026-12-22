@@ -434,6 +434,9 @@ class Portability(unittest.TestCase):
     def test_no_machine_specific_home_paths_are_tracked(self):
         import subprocess
         home=str(Path.home())
+        # A home folder such as /root is one short word that ordinary text also holds (`{project-root}/root`,
+        # `/root` in examples), so it identifies no machine: only a home under /Users or /home is searched for.
+        if len(Path(home).parts)<3: self.skipTest(f'{home} is not a personal home folder')
         found=subprocess.run(['git','grep','-l','-I','-F',home],cwd=SOURCE,capture_output=True,text=True).stdout.split()
         self.assertEqual(found,[])
 

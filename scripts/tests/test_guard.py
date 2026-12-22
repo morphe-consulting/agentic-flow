@@ -254,6 +254,15 @@ class Run(unittest.TestCase):
                     with self.assertRaises(g.Stop): g.snapshot()
                 else: self.assertEqual(g.snapshot()[0]["cwd"], "/tmp")
 
+    def test_an_agent_that_ended_between_the_two_readings_is_dropped_and_one_still_there_is_kept(self):
+        done = lambda rc, out="": subprocess.CompletedProcess([], rc, out, "")
+        ps = ("    7     1   501 ??       Mon Dec  7 09:08:07 2026        0:01.25 node a b\n"
+              "    8     1   501 ??       Mon Dec  7 09:08:08 2026        0:01.25 claude --resume\n")
+        for alive, pids in ((False, [7]), (True, [7, 8])):
+            answers = iter([done(0, "    7 node\n    8 claude\n"), done(0, ps), done(1, "p7\nfcwd\nn/tmp\n"), done(0, "Mon Dec  7 09:08:08 2026\n") if alive else done(1)])
+            with mock.patch.object(g, "_run", lambda cmd: next(answers)), mock.patch.object(g.os, "getuid", lambda: 501):
+                self.assertEqual([p["pid"] for p in g.snapshot()], pids)
+
     def test_a_stop_part_way_says_how_many_signals_went_out(self):
         two = lambda: self.procs() + [P(310, 1, "node y.js", f"{self.ws}/project/zzz")]
         self.go(take=two); n = []
@@ -456,6 +465,27 @@ class ThroughAfp(unittest.TestCase):
             with mock.patch.dict(os.environ, {"AGENTIC_FLOW_CONFIG": str(cfg)}), mock.patch.object(afp.subprocess, "run", fake), mock.patch.object(afp.af, "HOME", base), contextlib.redirect_stdout(io.StringIO()) as said:
                 self.assertEqual(afp.cmd_uninstall(argparse.Namespace(purge=True)), 1)
             self.assertTrue(cfg.exists()); self.assertTrue(shim.exists()); self.assertEqual(len(calls), 1); self.assertIn("nothing else was removed", said.getvalue())
+
+    def test_afp_update_moves_between_channels_only_when_asked_and_only_when_clean(self):
+        import importlib.util, argparse
+        sys.path.insert(0, str(HERE.parent))
+        spec = importlib.util.spec_from_file_location("afp_for_channel_test", self.AFP); afp = importlib.util.module_from_spec(spec); spec.loader.exec_module(afp)
+        def go(channel, branch="main", dirty="", fail=None):
+            calls = []
+            def fake(cmd, **kw):
+                cmd = [str(c) for c in cmd]; calls.append(cmd[3:] if cmd[:2] == ["git", "-C"] else cmd)
+                out = branch + "\n" if "--abbrev-ref" in cmd else dirty if "--porcelain" in cmd else ""
+                return subprocess.CompletedProcess(cmd, 1 if fail and fail in cmd else 0, out, "")
+            said = io.StringIO()
+            with mock.patch.object(afp.subprocess, "run", fake), mock.patch.object(afp, "cmd_install", lambda a: 0), mock.patch.object(afp, "workflow_models", lambda *a, **k: None), contextlib.redirect_stdout(said):
+                rc = afp.cmd_update(argparse.Namespace(cmd="update", channel=channel))
+            return rc, calls, said.getvalue()
+        rc, calls, said = go(None); self.assertEqual(rc, 0); self.assertNotIn("checkout", sum(calls, [])); self.assertIn("follows main: every merge", said)
+        rc, calls, said = go("stable"); self.assertEqual(rc, 0); self.assertIn(["checkout", "-B", "stable", "--track", "origin/stable"], calls); self.assertLess(calls.index(["fetch", "origin", "stable"]), calls.index(["pull", "--ff-only"]))
+        rc, calls, said = go("main"); self.assertNotIn("checkout", sum(calls, []))                       # already there
+        rc, calls, said = go("stable", dirty=" M README.md\n"); self.assertEqual(rc, 1); self.assertNotIn("checkout", sum(calls, [])); self.assertNotIn(["pull", "--ff-only"], calls)
+        rc, calls, said = go("stable", fail="fetch"); self.assertEqual(rc, 1); self.assertNotIn(["pull", "--ff-only"], calls)
+        rc, calls, said = go(None, branch="stable"); self.assertIn("follows stable: releases only", said)
 
 
 if __name__ == "__main__":

@@ -173,7 +173,9 @@ def snapshot():
         raise Stop("no working folder could be read (lsof)")
     for p in procs:
         p["cwd"] = cwd.get(p["pid"])
-    return procs
+    # An agent that ended between the two readings has no working folder and is no longer there: drop it.
+    # One that is still running and cannot be read is left in, and stops the run (see classify).
+    return [p for p in procs if p["cwd"] or p["uid"] != os.getuid() or not is_agent(p) or still_same(p["pid"], p["start"])]
 
 
 # ---- deciding ---------------------------------------------------------------------------------------
