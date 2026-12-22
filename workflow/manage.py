@@ -7,7 +7,7 @@ import sys
 if sys.argv[1:2]==['test-tier']:
     import os;sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
     import test_tiers;sys.exit(test_tiers.main(sys.argv[2:]))
-if sys.argv[1:2]==['skills']:
+if sys.argv[1:2] in (['skills'],['bmad-generation']):
     # `skills check` writes nothing anywhere, so no bytecode either: the packages imported below may live
     # inside the very project it is asked to check (a virtual environment there).
     sys.dont_write_bytecode=True
@@ -1751,6 +1751,7 @@ def main():
     for name in ['init','loop']:
         p=sub.add_parser(name);p.add_argument('project');p.add_argument('--dev',choices=['claude','codex'])
     sub.add_parser('globals')
+    sub.add_parser('bmad-generation').add_argument('project')
     p=sub.add_parser('apply-estate');p.add_argument('--projects',default=str(ROOT/'projects.json'))
     for name in ['qa','qa-file']:
         p=sub.add_parser(name);p.add_argument('output');p.add_argument('prompt')
@@ -1769,6 +1770,9 @@ def main():
         if name!='restore': p.add_argument('--project',action='append',default=[])
         if name=='retire': p.add_argument('--except',dest='excepts',action='append',default=[]);p.add_argument('--dry-run',action='store_true')
     args=parser.parse_args()
+    if args.command=='bmad-generation':   # read-only: 6 or 7 on stdout, or exit 3 with why it cannot be told
+        try: print(bmad_generation(args.project),flush=True);return 0
+        except ValueError as error: print(error,file=sys.stderr,flush=True);return 3
     if args.command=='skills' and args.action=='machine':
         return skills_machine(args.machine_action,getattr(args,'project',[]),getattr(args,'excepts',[]),getattr(args,'dry_run',False))
     # `check` is read-only: it returns before any writer exists, so it leaves no backup and prints no change count.
