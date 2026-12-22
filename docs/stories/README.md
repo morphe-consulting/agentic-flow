@@ -57,17 +57,19 @@ Each is groomed by two blind passes and approved in scope before any code, then 
 `bmad7-0-project-skills.md`, `bmad7-A-workflow.md` and `bmad7-B-installer.md` in this folder are the
 texts that were groomed; they are superseded by this list and kept as the record of what was reviewed.
 
-## Open choice for 0a
+## 0a is replaced: projects commit their skills (owner, 2026-12-21)
 
-How a worktree gets its skills, given finding 3:
+Both grooming passes of 0a (link skills into a worktree at session start) returned not ready, size 5,
+for the same reason: `worktree-cleanup` keeps any worktree holding ignored non-cache content or untracked
+absolute symlinks, and those links are both. They also found that the shared exclude file hides a
+same-named uncommitted skill in the main checkout, that a worktree made mid-session gets nothing, that
+the first Claude session would not see the skills, and that read-only terminal phases would write.
 
-- **At session start.** The workflow's session hook, which already runs in every Claude and Codex
-  session, links the main checkout's skills into a linked worktree that lacks them, and adds the link
-  names to the repository's local exclude file so they are never committed. It covers every way a
-  worktree can be made. It changes the hook's stated contract ("read-only; never provisions a project").
-- **At checkout.** `init` installs a git `post-checkout` hook, which git runs after `git worktree add`.
-  It does nothing at session start, but must coexist with hook managers such as lefthook, and covers
-  only worktrees made after `init`.
+The owner chose the other route: each project commits its BMAD skills, as BMAD 7's installer lays a
+project out and as ExecutableOS already does for Claude. Tracked files are in every worktree and clone
+with no hook. `bmad7-0a-worktree-skills.md` is kept as the record; a new story, to be written and
+groomed, covers what `init` must do for that (real files in both folders, not links to the workflow's
+copy) and the per-repository pull requests.
 
 ## Not covered by any story above
 
