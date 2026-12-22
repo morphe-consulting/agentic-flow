@@ -55,7 +55,7 @@ Each is groomed by two blind passes and approved in scope before any code, then 
 | 0c (merged, PR #7) | An explicit command checks every recorded project, lists differing copies, then removes the machine-wide BMAD links this installer made; afterwards the machine set-up no longer creates them; undo restores them. `bmad7-0c-machine-links.md` | 0b, 0d2b | 5 |
 | A1 (merged, PR #9) | The workflow recognises a BMAD 7 project: detection, no BMAD 6 scaffold, no BMAD 6 customization, BMAD 6 output frozen by fixtures. `bmad7-A1-recognise.md` | 0c | 3 |
 | A2 (merged, PR #10) | The independent review is effective in a BMAD 7 project's saved configuration, checked by BMAD's own resolver across all layers, and nothing is written unless it is. `bmad7-A2-review.md` | A1 | 5 |
-| B | `afp project setup` runs BMAD's installer when the machine asks for it, and stops on any failure. `bmad7-B-setup-installer.md` | A2 | 3 |
+| B (merged, PR #11) | `afp project setup` runs BMAD's installer when the machine asks for it, and stops on any failure. `bmad7-B-setup-installer.md` | A2 | 3 |
 
 `bmad7-0-project-skills.md`, `bmad7-A-workflow.md` and `bmad7-B-installer.md` in this folder are the
 texts that were groomed; they are superseded by this list and kept as the record of what was reviewed.
