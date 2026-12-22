@@ -1,4 +1,4 @@
-# Story B: `afp project setup` runs BMAD 7's installer when the machine asks for it
+# Story B: `afp project setup` runs BMAD 7's installer when the machine asks for it (revision 2)
 
 Repository: `morphe-consulting/agentic-flow`. Base: `main` at `f88c7a9` (A1 and A2 merged).
 Rewritten from `bmad7-B-installer.md` (the record) for what A1 and A2 built and for what a real run of
@@ -8,6 +8,34 @@ claude-code,codex -y` exits 0 and leaves `skills-lock.json` (each skill's `sourc
 `_bmad` folder. `_bmad` is made by BMAD's own setup, which asks the person questions and is run from an
 agent session ("bmad setup"); it cannot be run unattended without answers.
 Process: the one in `README.md` ("Process from Story 0c on").
+
+## Revision 2 (after the one grooming round; these override the text below where they differ)
+
+Settled by the implementer from the two grooming reports, each on the cautious side:
+
+- R1. `bmad.version` must be a string that is an exact `7.x.y` (no `latest`, no other major, no number);
+  `bmad.modules` a non-empty list of distinct names matching `[a-z0-9][a-z0-9-]*`. Null or an empty
+  string means unset. Any other value stops set-up before the generation is asked, Node is looked at,
+  the installer or `init` runs.
+- R2. Saving settings must keep `bmad.version` (the saver used to drop every nested key named
+  `version`); setting it, recording a project and clearing it round-trip.
+- R3. Order: setting, generation, already BMAD 7 (wins over a leftover manifest), BMAD 6 present, Node,
+  the question, the installer, generation again, `init`. Node is not looked at for a repository that is
+  not installed into.
+- R4. "BMAD 6 present" is the manifest or any `bmad` / `bmad-*` entry in `.agents/skills` or
+  `.claude/skills`.
+- R5. Accepting the install runs `init` without a second question. With no install, `init`'s own
+  question stays as it was, and declining it still records the project (unchanged behaviour).
+- R6. I4's message names the fix for the kind of workflow selected: built-in `afp update`; an earlier
+  checkout `afp workflow switch`; a settings path, change `dev_tooling.path`.
+- R7. After an install or on a BMAD 7 repository (setting on) the report line says BMAD 7, not "none",
+  and gives no baseline advice. With the setting off the old line stays (A1's known gap).
+- R8. Known and accepted: a failed installer can leave part of an install, and a rerun that finds the
+  `bmad` skill in the lock treats the repository as BMAD 7. The failure message says to look at
+  `git status` and discard it first; A2 names missing review skills on the later run.
+- R9. Declining the install is lasting: `init` then writes the BMAD 6 baseline, and this command does
+  not move it later. The question says so.
+- Scope stays seven files; `scripts/afp_lib.py` also gets the R2 fix.
 
 ## Why
 
