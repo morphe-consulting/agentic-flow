@@ -47,9 +47,10 @@ Each is groomed by two blind passes and approved in scope before any code, then 
 
 | | Story | Depends on | Expected size |
 | --- | --- | --- | --- |
-| 0a | Worktrees get the project's skills (see open choice below) | none | 3 |
-| 0b | The texts say "the project's own skills": the block `init` writes, `POLICY.md`, the workflow's skill, with a fallback to the workflow's or plugin's copy where a project has none | none | 2 |
-| 0c | An explicit command checks every recorded project, lists differing copies, then removes the machine-wide BMAD links this installer made; afterwards the machine set-up no longer creates them; undo restores them | 0a, 0b | 3 |
+| 0a | Replaced by 0d (see below) | | |
+| 0d | A command makes a project's BMAD skills real, committable files (one copy, a relative link in the other folder); `init` then leaves that project's skills alone. `bmad7-0d-committed-skills.md` | 0b | 3 to 5 |
+| 0b (merged, PR #3) | The texts say "the project's own skills": the block `init` writes, `POLICY.md`, the workflow's skill, with a fallback to the workflow's or plugin's copy where a project has none | none | 2 |
+| 0c | An explicit command checks every recorded project, lists differing copies, then removes the machine-wide BMAD links this installer made; afterwards the machine set-up no longer creates them; undo restores them | 0b, 0d | 3 |
 | A1 | The workflow recognises a BMAD 7 project: detection, no BMAD 6 scaffold, project links, BMAD 6 output frozen by fixtures | 0c | 3 |
 | A2 | The independent review is effective in a BMAD 7 project's saved configuration, across all four layers, and nothing is written unless it is | A1 | 5 to 8; may split again |
 | B | `afp project setup` runs BMAD's installer when the machine asks for it, and stops on any failure | A2 | 3 |
