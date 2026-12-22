@@ -112,7 +112,12 @@ afp project setup <path to the repository> --name <Project>
 
 It adds only what is missing (the workflow's settings, the BMAD skills, hooks, the instruction
 block in `CLAUDE.md` and `AGENTS.md`) and never replaces a file. A repository that already has BMAD
-skills of its own gets none of the workflow's added. It reports the repository's BMAD
+skills of its own gets none of the workflow's added, and its skill folders are left as they are. In
+such a repository set-up no longer repoints workflow links after the workflow's checkout moves: one
+that went through `~/.local/share/agentic-flow` keeps working, one that pointed straight at the old
+folder dangles until it is removed (`skills check` names them; the planned `skills own` command will
+remove them). Set-up links no skills where a skill folder (`.claude`, `.claude/skills`, `.agents`,
+`.agents/skills`) is a symlink or is blocked by a file, and says so. It reports the repository's BMAD
 version, proposes a fast-test command for `.agentic/fast-test`, and records the project on this
 machine. It commits nothing: review what it left and open a pull request.
 

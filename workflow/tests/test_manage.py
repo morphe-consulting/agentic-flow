@@ -448,25 +448,32 @@ from unittest import mock
 def _snapshot(top):
     # Names, kinds, modes, link texts and bytes of everything under top, following no link.
     out={}
-    top=Path(top)
+    top=str(top)
     if not os.path.lexists(top): return out
-    for folder,dirs,files in os.walk(top):
-        for name in dirs+files:
-            path=Path(folder)/name;rel=path.relative_to(top).as_posix();st=os.lstat(path)
+    if os.path.islink(top) or not os.path.isdir(top): return {'.':('link',os.readlink(top)) if os.path.islink(top) else ('file',)}
+    stack=[top]
+    while stack:
+        folder=stack.pop()
+        for name in os.listdir(folder):
+            path=os.path.join(folder,name);rel=os.path.relpath(path,top);st=os.lstat(path)
             if stat.S_ISLNK(st.st_mode): out[rel]=('link',os.readlink(path))
-            elif stat.S_ISDIR(st.st_mode): out[rel]=('dir',)
-            else: out[rel]=('file',stat.S_IMODE(st.st_mode),hashlib.sha256(path.read_bytes()).hexdigest())
+            elif stat.S_ISDIR(st.st_mode): out[rel]=('dir',);stack.append(path)
+            elif stat.S_ISREG(st.st_mode):
+                with open(path,'rb') as handle: out[rel]=('file',stat.S_IMODE(st.st_mode),hashlib.sha256(handle.read()).hexdigest())
+            else: out[rel]=('special',)
     return out
 
 def _admin(gitdir):
     # The git administrative area: every file's name, size and modification time, and the index bytes.
-    out={}
-    for folder,_,files in os.walk(gitdir):
-        for name in files:
-            path=Path(folder)/name;st=os.lstat(path)
-            out[path.relative_to(gitdir).as_posix()]=(st.st_size,st.st_mtime_ns)
-    for index in Path(gitdir).rglob('index'):
-        out['bytes:'+index.relative_to(gitdir).as_posix()]=hashlib.sha256(index.read_bytes()).hexdigest()
+    out={};stack=[str(gitdir)]
+    while stack:
+        folder=stack.pop()
+        for name in os.listdir(folder):
+            path=os.path.join(folder,name);st=os.lstat(path);rel=os.path.relpath(path,gitdir)
+            if stat.S_ISDIR(st.st_mode): stack.append(path);continue
+            out[rel]=(st.st_size,st.st_mtime_ns)
+            if name=='index':
+                with open(path,'rb') as handle: out['bytes:'+rel]=hashlib.sha256(handle.read()).hexdigest()
     return out
 
 class SkillsCase(unittest.TestCase):
@@ -484,7 +491,8 @@ class SkillsCase(unittest.TestCase):
              'XDG_CONFIG_HOME':str(self.base/'xdg'),'GIT_AUTHOR_NAME':'t','GIT_AUTHOR_EMAIL':'t@example.invalid',
              'GIT_COMMITTER_NAME':'t','GIT_COMMITTER_EMAIL':'t@example.invalid'}
         self.env=mock.patch.dict(os.environ,env);self.env.start()
-        for name in ('GIT_DIR','GIT_WORK_TREE','GIT_INDEX_FILE'): os.environ.pop(name,None)
+        for name in list(os.environ):   # the caller's git settings and overrides stay out of the fixtures
+            if name.startswith('GIT_') and name not in env: del os.environ[name]
     def tearDown(self):
         self.env.stop();m.ROOT,m.HOME=self.oldroot,self.oldhome
         for folder,dirs,_ in os.walk(self.base):
@@ -519,7 +527,11 @@ class SkillsCase(unittest.TestCase):
     def check(self,project=None,admin=None,expect=None):
         project=Path(project or self.project)
         admin=admin or ([project/'.git'] if (project/'.git').is_dir() else [])
-        tracked=next((p for p in project.rglob('SKILL.md') if not p.is_symlink()),None) if admin else None
+        tracked=None
+        for folder in m.SKILL_FOLDERS if admin else ():
+            for name in (os.listdir(project/folder) if os.path.isdir(project/folder) else []):
+                doc=project/folder/name/'SKILL.md'
+                if os.path.isfile(doc) and not os.path.islink(project/folder/name): tracked=tracked or doc
         if tracked: os.utime(tracked)   # stale stat data: a status-based check would rewrite the index here
         before=(_snapshot(project),[_admin(a) for a in admin],os.path.lexists(m.ROOT/'backups'))
         report=m.skills_report(project)
@@ -602,6 +614,13 @@ class SkillsClassification(SkillsCase):
         self.assertEqual(report['folders'][c]['occupied'],['README.md'])
         self.assertEqual(report['folders'][c]['counts']['installer-link'],4)
         self.assertTrue(report['marker'])
+        self.assertIn('    paired: bmad-a\n',self.output);self.assertIn('    real: mine\n',self.output)
+        self.assertIn('    real: bmad-a, round, third\n',self.output)
+    def test_cache_names_are_files_or_pycache_folders_only(self):
+        self.healthy(repo=False);c='.claude/skills'
+        (self.project/c/'odd.pyc').mkdir();(self.project/c/'__pycache__').mkdir()
+        report=self.reasons('obstruction')
+        self.assertEqual(report['folders'][c]['entries']['obstruction'],['odd.pyc'])
     def test_lists_are_complete_in_the_report_and_shortened_only_in_print(self):
         for i in range(12): self.link('.claude/skills',f'bmad-n{i:02d}',str(m.ROOT/'skills/bmad-a'))
         report=self.check()
@@ -626,10 +645,14 @@ class SkillsClassification(SkillsCase):
         os.symlink('resources/missing',top/'dangling-inside')            # dangling, inside: fine
         os.symlink(str(top/'SKILL.md'),top/'absolute')                   # absolute, even to itself
         os.symlink('../../../../secret',top/'lexical')
-        os.symlink('.',top/'d');os.symlink('d/../../../../../secret',top/'resolved')   # inside by its text only
+        os.symlink('.',top/'d');(top.parent/'README.md').write_text('beside the skill\n')
+        os.symlink('d/../README.md',top/'resolved')                      # reads as inside, lands beside the skill
+        os.symlink('d/../missing',top/'gone')                            # the same, and its target does not exist
         os.symlink('loop',top/'loop')
+        for name in ('resolved','gone'):   # by their text alone these two stay inside the skill
+            self.assertTrue(m._inside(os.path.normpath(top/os.readlink(top/name)),[top]))
         report=self.reasons('nested-outside-link')
-        self.assertEqual(report['nested_outside_links'],[f'.agents/skills/bmad-a/{n}' for n in ('absolute','lexical','loop','resolved')])
+        self.assertEqual(report['nested_outside_links'],[f'.agents/skills/bmad-a/{n}' for n in ('absolute','gone','lexical','loop','resolved')])
 
 class SkillsCommitted(SkillsCase):
     S='.agents/skills/bmad-a'
@@ -643,6 +666,32 @@ class SkillsCommitted(SkillsCase):
         self.check(expect=[])
         (P/'.gitignore').write_text('__pycache__/\n');self.check(expect=[])
         self.assertIn('committed and complete',self.output)
+    def test_a_folder_named_like_a_cache_file_is_not_left_out(self):
+        P=self.healthy();(P/self.S/'resources/data.pyc').mkdir();(P/self.S/'resources/data.pyc/schema.json').write_text('{}')
+        (P/self.S/'.DS_Store').mkdir();(P/self.S/'.DS_Store/kept').write_text('x')
+        self.assertEqual(self.paths(self.check(expect=['uncommitted']),'uncommitted'),[self.S+'/.DS_Store/kept',self.S+'/resources/data.pyc/schema.json'])
+    def test_the_folder_judged_is_the_one_the_path_resolves_to(self):
+        P=self.healthy();other=self.base/'other';(other/'child').mkdir(parents=True)
+        os.symlink(other/'child',P/'alias')
+        asked=Path(str(P)+'/alias/..')            # collapsed as text this is P; to the system it is `other`
+        self.assertEqual(os.path.abspath(asked),str(P))
+        report=self.check(asked,admin=[P/'.git'])
+        self.assertEqual(report['project'],str(other));self.assertIn('no-bmad-skill',report['reasons'])
+    def test_a_pipe_in_place_of_a_file_is_reported_and_never_opened(self):
+        P=self.healthy();os.remove(P/self.S/'resources/r1.md');os.mkfifo(P/self.S/'resources/r1.md')
+        report=self.reasons('inspection-failed','changed')
+        self.assertIn(self.S+'/resources/r1.md: not a regular file',report['inspection_errors'])
+        self.real('.claude/skills','bmad-two');self.real('.agents/skills','bmad-two');os.mkfifo(self.project/'.claude/skills/bmad-two/pipe')
+        self.assertIn('differs',self.reasons('inspection-failed')['reasons'])
+    def test_a_nested_repositorys_own_files_are_listed_as_uncommitted(self):
+        P=self.healthy();self.git('init','-q',cwd=P/self.S)
+        report=self.reasons('nested-repository','uncommitted')
+        self.assertIn(self.S+'/.git/HEAD',self.paths(report,'uncommitted'))
+        self.assertEqual(report['nested_repositories'],[self.S+'/.git'])
+    def test_a_head_whose_commit_cannot_be_read_is_a_git_failure(self):
+        P=self.healthy();oid=self.git('rev-parse','HEAD').stdout.strip()
+        os.remove(P/'.git/objects'/oid[:2]/oid[2:])
+        report=self.check(expect=['git-failed']);self.assertIn('git failed',self.output)
     def test_python_and_git_agree_on_the_raw_object_id(self):
         P=self.healthy();f=P/self.S/'SKILL.md'
         self.assertEqual(m._blob_id(f.read_bytes(),40),self.git('hash-object','--no-filters','--',str(f)).stdout.strip())
@@ -750,18 +799,17 @@ class SkillsCommitted(SkillsCase):
         def read(path):
             if path.name=='r1.md': raise PermissionError(13,'Permission denied')
             return real_read(path)
-        with mock.patch.object(Path,'read_bytes',read): report=m.skills_report(P)
-        self.assertEqual(report['reasons'],['inspection-failed'])
+        with mock.patch.object(Path,'read_bytes',read): self.check(expect=['inspection-failed'])
+        self.assertIn('could not be read',self.output)
         def scan(path):
             if str(path).endswith('resources'): raise PermissionError(13,'Permission denied')
             return real_scan(path)
-        with mock.patch.object(m.os,'scandir',scan): report=m.skills_report(P)
-        self.assertIn('inspection-failed',report['reasons'])
+        with mock.patch.object(m.os,'scandir',scan): self.reasons('inspection-failed')
     def test_git_missing_or_failing(self):
         P=self.healthy()
-        with mock.patch.dict(os.environ,{'PATH':str(self.base/'nowhere')}): self.assertEqual(self.check(admin=[])['reasons'],['git-failed'])
+        with mock.patch.dict(os.environ,{'PATH':str(self.base/'nowhere')}): self.check(expect=['git-failed'])
         (P/'.git/HEAD').write_text('garbage\n')
-        report=m.skills_report(P);self.assertTrue({'git-failed','not-a-repository'}&set(report['reasons']),report['reasons'])
+        report=self.check();self.assertTrue({'git-failed','not-a-repository'}&set(report['reasons']),report['reasons'])
 
 class SkillsReasons(SkillsCase):
     def test_no_bmad_skill_and_only_a_non_bmad_skill(self):
@@ -889,13 +937,15 @@ class SkillsInit(SkillsCase):
 
 class SkillsThroughAfp(SkillsCase):
     AFP=SOURCE.parent/'setup/afp.py'
-    def afp(self,*args,python=(),packages=True):
+    def afp_env(self,packages=True):
         env=dict(os.environ,AGENTIC_FLOW_CONFIG=str(self.base/'afp-config.json'))
         if packages:
             import tomlkit,yaml
             env['PYTHONPATH']=os.pathsep.join({str(Path(mod.__file__).parents[1]) for mod in (tomlkit,yaml)})
         else: env.pop('PYTHONPATH',None)
-        return subprocess.run([sys.executable,*python,str(self.AFP),'workflow',*args],capture_output=True,text=True,env=env)
+        return env
+    def afp(self,*args,python=(),packages=True):
+        return subprocess.run([sys.executable,*python,str(self.AFP),'workflow',*args],capture_output=True,text=True,env=self.afp_env(packages))
     def copy_skills(self):
         # The real workflow runs here, so the project's skills are real copies made by hand.
         for name in ('bmad-a',): self.real('.agents/skills',name);self.pair(name)
@@ -906,9 +956,18 @@ class SkillsThroughAfp(SkillsCase):
             ok=self.afp(*form,str(self.project));self.assertEqual(ok.returncode,0,ok.stdout+ok.stderr)
             self.assertIn('committed and complete',ok.stdout);self.assertNotIn('"changes"',ok.stdout)
         (self.project/'.agents/skills/bmad-a/new.md').write_text('x')
-        self.assertEqual(self.afp('skills','check',str(self.project)).returncode,1)
-        refused=self.afp('skills','check',str(self.base/'missing'));self.assertEqual(refused.returncode,3,refused.stdout+refused.stderr)
+        for form in (('skills','check'),('--','skills','check')):
+            found=self.afp(*form,str(self.project));self.assertEqual(found.returncode,1,found.stdout+found.stderr)
+            self.assertIn('not ready (uncommitted)',found.stdout)
+            refused=self.afp(*form,str(self.base/'missing'));self.assertEqual(refused.returncode,3,refused.stdout+refused.stderr)
+            self.assertIn('skills check refused',refused.stdout)
+            for run in (found,refused): self.assertNotIn('"changes"',run.stdout+run.stderr)
         self.assertIn('skills check PROJECT',self.afp().stdout)
+    def test_the_command_itself_prints_no_change_count_and_leaves_no_backup(self):
+        self.copy_skills()
+        for target,code in ((self.project,0),(self.base/'missing',3)):
+            r=subprocess.run([sys.executable,str(SOURCE/'manage.py'),'skills','check',str(target)],capture_output=True,text=True,env=self.afp_env())
+            self.assertEqual(r.returncode,code,r.stdout+r.stderr);self.assertNotIn('"changes"',r.stdout)
     def test_missing_packages_message(self):
         r=self.afp('skills','check',str(self.project),python=('-S',),packages=False)
         self.assertEqual(r.returncode,1);self.assertIn('Python packages missing',r.stdout);self.assertNotIn('Traceback',r.stdout+r.stderr)
@@ -929,9 +988,9 @@ class SkillsDocuments(unittest.TestCase):
         for text in (flat(SOURCE/'README.md'),flat(SOURCE.parent/'README.md')):
             self.assertIn('skills check',text)
             for code in ('exit 0','exit 1','exit 3'): self.assertIn(code,text)
-        workflow=flat(SOURCE/'README.md')
-        self.assertIn('adds no workflow skill to a project that has its own BMAD skills',workflow)
-        self.assertIn('no longer repoints',workflow);self.assertIn('links no skills where a skill folder is a symlink',workflow)
+            self.assertIn('no longer repoints',text);self.assertIn('skills own',text)
+            self.assertIn('links no skills where a skill folder',text);self.assertIn('dangles until it is removed',text)
+        self.assertIn('adds no workflow skill to a project that has its own BMAD skills',flat(SOURCE/'README.md'))
         self.assertIn('\n145. ',(SOURCE.parent/'DECISIONS-2026-12-16.md').read_text())
 
 

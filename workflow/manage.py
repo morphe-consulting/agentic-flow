@@ -269,11 +269,13 @@ REASONS = ('no-bmad-skill', 'installer-link', 'in-project-absolute-link', 'obstr
            'nested-outside-link', 'nested-repository', 'marker', 'not-a-repository', 'no-commit', 'uncommitted',
            'ignored', 'changed', 'bmad-not-committed', 'inspection-failed', 'git-failed')
 
-def cache_name(name):
-    return name == '__pycache__' or name == '.DS_Store' or name.endswith('.pyc')
+def cache_file(name):
+    return name == '.DS_Store' or name.endswith('.pyc')
 
 def cache_path(rel):
-    return any(cache_name(part) for part in Path(rel).parts)
+    # A file path the comparison leaves out: anything under a __pycache__ folder, and *.pyc or .DS_Store files.
+    parts = Path(rel).parts
+    return '__pycache__' in parts[:-1] or (bool(parts) and (parts[-1] == '__pycache__' or cache_file(parts[-1])))
 
 def skill_folder_block(project):
     # The first of the four folders that is a link (dangling included) or is in the way as a non-folder.
@@ -284,14 +286,16 @@ def skill_folder_block(project):
 
 def skills_refusal(project):
     # Why a project's skills cannot be judged at all, or None.
+    # Everything is asked of the resolved folder, the same one that is then inspected: a path such as
+    # parent/alias/.. names one folder to the system and another once its `..` is collapsed as text.
     project = Path(project).expanduser()
-    if not project.is_dir(): return f'{project} is not a folder'
     real = Path(os.path.realpath(project))
+    if not real.is_dir(): return f'{project} is not a folder'
     if real == Path(os.path.realpath(HOME)): return f'{project} is the home folder'
     for owned in install_roots():
         owned = Path(os.path.realpath(owned))
         if real == owned or owned in real.parents: return f'{project} is inside the workflow at {owned}'
-    block = skill_folder_block(project)
+    block = skill_folder_block(real)
     if block: return f'{block} is a symlink or not a folder'
     return None
 
@@ -301,7 +305,11 @@ def _is_real_skill(path):
 
 def classify_skills(project):
     # Every entry of both skill folders by kind. No git, and nothing is written.
-    base = Path(os.path.abspath(Path(project).expanduser())); resolved = Path(os.path.realpath(base))
+    asked = Path(project).expanduser(); base = Path(os.path.realpath(asked))
+    # The path as it was given also names the project in an absolute link, unless collapsing its `..` as
+    # text made it another folder's name.
+    given = Path(os.path.abspath(asked))
+    if Path(os.path.realpath(given)) != base: given = base
     roots = install_roots(); out = {}
     for index, folder in enumerate(SKILL_FOLDERS):
         other = SKILL_FOLDERS[1-index]
@@ -309,13 +317,13 @@ def classify_skills(project):
         here = base/folder
         for item in (sorted(os.scandir(here), key=lambda e: e.name) if here.is_dir() else []):
             name = item.name
-            if name.startswith('.') or cache_name(name): continue
+            if name.startswith('.') or name == '__pycache__': continue
             path = Path(item.path)
             if item.is_symlink():
                 text = os.readlink(path); twin = base/other/name
                 if text == f'../../{other}/{name}' and _is_real_skill(twin): kind = 'paired'
                 elif _inside(link_target(path), roots): kind = 'installer-link'
-                elif os.path.isabs(text) and _is_real_skill(twin) and Path(os.path.normpath(text)) in (twin, resolved/other/name):
+                elif os.path.isabs(text) and _is_real_skill(twin) and Path(os.path.normpath(text)) in (twin, given/other/name):
                     kind = 'in-project-absolute-link'
                 else: kind = 'obstruction'
             elif item.is_dir(follow_symlinks=False):
@@ -336,18 +344,29 @@ def project_owns_bmad(project, classified=None):
         name.startswith('bmad-') for folder in SKILL_FOLDERS for name in classified[folder]['entries']['real'])
 
 def _walk_tree(top):
-    # Every regular file and symlink under top as (relative path, 'file' or 'link'), following no link and
-    # leaving cache names out. `.git` at any depth is reported as ('.../.git', 'git') and not entered.
-    stack = [Path(top)]
+    # Everything under top as (relative path, kind), following no link: 'file' (regular), 'link', or
+    # 'special' (a pipe, socket or device, which is never opened). __pycache__ folders and *.pyc and
+    # .DS_Store files are left out. A `.git` at any depth is 'git'; what a `.git` folder holds follows as
+    # 'gitfile' records, nothing in it being a skill's own content.
+    stack = [(Path(top), False)]
     while stack:
-        folder = stack.pop()
+        folder, administrative = stack.pop()
         for item in sorted(os.scandir(folder), key=lambda e: e.name):
             rel = Path(item.path).relative_to(top).as_posix()
-            if cache_name(item.name): continue
-            if item.name == '.git': yield rel, 'git'; continue
-            if item.is_symlink(): yield rel, 'link'
-            elif item.is_dir(follow_symlinks=False): stack.append(Path(item.path))
-            else: yield rel, 'file'
+            is_dir = item.is_dir(follow_symlinks=False)
+            if administrative:
+                if is_dir: stack.append((Path(item.path), True))
+                else: yield rel, 'gitfile'
+                continue
+            if item.name == '__pycache__' or (not is_dir and cache_file(item.name)): continue
+            if item.name == '.git':
+                yield rel, 'git'
+                if is_dir: stack.append((Path(item.path), True))
+                else: yield rel, 'gitfile'
+            elif item.is_symlink(): yield rel, 'link'
+            elif is_dir: stack.append((Path(item.path), False))
+            elif item.is_file(follow_symlinks=False): yield rel, 'file'
+            else: yield rel, 'special'
 
 def _tree_signature(top):
     signature = {}
@@ -356,6 +375,7 @@ def _tree_signature(top):
         if kind == 'link': signature[rel] = ('link', os.readlink(path))
         elif kind == 'file':
             signature[rel] = ('file', hashlib.sha256(path.read_bytes()).hexdigest(), bool(path.stat().st_mode & 0o100))
+        elif kind == 'special': signature[rel] = ('special',)
     return signature
 
 def _outside_link(entry, path):
@@ -366,7 +386,10 @@ def _outside_link(entry, path):
     if not _inside(os.path.normpath(os.path.join(Path(path).parent, text)), [entry]): return True
     try: real = os.path.realpath(path, strict=True)
     except OSError as error:
-        return error.errno == errno.ELOOP   # a dangling link that stays inside is not outside
+        if error.errno == errno.ELOOP: return True
+        # The target does not exist. Where it would be still counts: d -> . and x -> d/../gone reads as
+        # inside the skill and lands beside it.
+        real = os.path.realpath(path)
     return not _inside(real, [os.path.realpath(entry)])
 
 def _blob_id(data, length):
@@ -382,7 +405,7 @@ def _git(project, *args, stdin=None):
 
 def _committed_state(project, classified):
     # Compare the commit at HEAD with the disk under the two skill folders. Uses neither status nor the index.
-    base = Path(os.path.abspath(project))
+    base = Path(os.path.realpath(project))
     state = {'repository': False, 'head': False, 'uncommitted': [], 'ignored': [], 'changed': [],
              'gitlinks': [], 'bmad_committed': False, 'failures': [], 'unreadable': []}
     def failed(result):
@@ -395,7 +418,12 @@ def _committed_state(project, classified):
         if b'not a git repository' in inside.stderr or (not inside.returncode and inside.stdout.strip() == b'false'): return state
         failed(inside); return state
     state['repository'] = True
-    if _git(base, 'rev-parse', '--verify', '-q', 'HEAD^{commit}').returncode: return state
+    head = _git(base, 'rev-parse', '--verify', 'HEAD^{commit}')
+    if head.returncode:
+        # Unborn: HEAD names a branch that has no ref yet. Anything else (a missing or unreadable commit) is git failing.
+        branch = _git(base, 'symbolic-ref', '-q', 'HEAD')
+        if branch.returncode or _git(base, 'show-ref', '--verify', '-q', branch.stdout.decode().strip()).returncode != 1: failed(head)
+        return state
     state['head'] = True
     commit = {}
     for args in (('ls-tree', '-r', '-z', 'HEAD', '--', *SKILL_FOLDERS, '_bmad'), ('ls-tree', '-z', 'HEAD', '--', '.claude', '.agents')):
@@ -414,12 +442,13 @@ def _committed_state(project, classified):
         if not (base/folder).is_dir(): continue
         try:
             for rel, kind in _walk_tree(base/folder):
-                if kind != 'git': disk[f'{folder}/{rel}'] = kind
+                if kind == 'special': state['unreadable'].append(f'{folder}/{rel}: not a regular file')
+                elif kind != 'git': disk[f'{folder}/{rel}'] = kind
         except OSError as error:
             state['unreadable'].append(f'{folder}: {error.strerror or error}')
     loose = []
     for path, kind in sorted(disk.items()):
-        if path not in commit:
+        if path not in commit or kind == 'gitfile':
             loose.append(path); continue
         mode, oid = commit[path]; full = base/path
         try:
@@ -451,9 +480,9 @@ def skills_report(project, git=True):
     project = Path(project).expanduser()
     refused = skills_refusal(project)
     if refused: return {'refused': refused}
-    base = Path(os.path.abspath(project))
+    base = Path(os.path.realpath(project))
     report = {'project': str(base), 'inspection_errors': []}
-    try: classified = classify_skills(base)
+    try: classified = classify_skills(project)
     except OSError as error:
         classified = {folder: {'entries': {kind: [] for kind in KINDS}, 'occupied': []} for folder in SKILL_FOLDERS}
         report['inspection_errors'].append(str(error))
@@ -478,6 +507,7 @@ def skills_report(project, git=True):
                 for rel, kind in _walk_tree(base/folder/name):
                     path = base/folder/name/rel
                     if kind == 'git': repositories.append(f'{folder}/{name}/{rel}')
+                    elif kind == 'special': report['inspection_errors'].append(f'{folder}/{name}/{rel}: not a regular file')
                     elif kind == 'link' and kinds[index] == 'real' and _outside_link(base/folder/name, path):
                         outside.append(f'{folder}/{name}/{rel}')
             except OSError as error:
@@ -491,6 +521,7 @@ def skills_report(project, git=True):
     state = _committed_state(base, classified) if git else None
     if state:
         repositories += state['gitlinks']; report['inspection_errors'] += state.pop('unreadable')
+    report['inspection_errors'] = sorted(set(report['inspection_errors']))
     report['git'] = state; report['nested_repositories'] = sorted(set(repositories))
     has = lambda kind: any(classified[folder]['entries'][kind] for folder in SKILL_FOLDERS)
     found = {'no-bmad-skill': not any(n.startswith('bmad-') for f in SKILL_FOLDERS for n in classified[f]['entries']['real']),
@@ -516,7 +547,7 @@ def print_skills_report(report, out=print):
     out(f"Skills in {report['project']}")
     for folder, data in report['folders'].items():
         out(f"  {folder}: " + ', '.join(f"{count} {kind}" for kind, count in data['counts'].items()))
-        for kind in KINDS[2:]:
+        for kind in KINDS:
             if data['entries'][kind]: out(f"    {kind}: {_shown(data['entries'][kind])}")
         if data['occupied']: out(f"    plain files (not skills): {_shown(data['occupied'])}")
     for folder in SKILL_FOLDERS:

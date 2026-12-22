@@ -29,7 +29,8 @@ and session hooks go through `~/.local/share/agentic-flow`, so this repoints the
 and hooks you made yourself are left alone. A project that has its own BMAD skills is the
 exception: `init` no longer repoints workflow links left in it, so one that went through
 `~/.local/share/agentic-flow` keeps working and one that pointed straight at the old folder
-dangles. `agentic-flow skills check <project>` names them.
+dangles until it is removed. `agentic-flow skills check <project>` names them; the planned
+`skills own` command will remove them, and until it exists they are deleted by hand.
 
 Dependencies are pinned in `requirements.txt` and updated weekly by Orca's Executable
 bot as draft PRs.
