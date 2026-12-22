@@ -1,0 +1,76 @@
+# BMAD 7: where the work stands
+
+Nothing here is merged or built. Pull request #2 (a single-story attempt) was closed after three rejected
+reviews. The work was then split and groomed twice, each time by two blind passes (Claude and Codex).
+Both rounds returned "not ready". This file records what was learned and decided, and the story list
+that follows from it.
+
+## What grooming established
+
+1. **The machine's BMAD 6 skills override a project's own.** `manage.py globals` links all 77 into
+   `~/.claude/skills` and `~/.agents/skills`; Claude Code gives a personal skill precedence over a
+   project skill of the same name. A project that installs BMAD 7 would still run BMAD 6. Codex documents
+   no precedence between the two, only that both appear, so there the risk is ambiguity.
+2. **Worktrees and clones do not carry a project's skill links.** `init` makes them as untracked links.
+   Claude Code 2.1.277 and later loads the main checkout's project skills in a linked worktree that has
+   no `.claude/skills` folder; Codex has no such fallback, and bmad-loop reads `.agents/skills`. Today
+   the machine-wide links cover this.
+3. **Nothing in this workflow creates the worktrees work is done in.** bmad-loop, Claude Code's
+   `--worktree` and the agents themselves do. There is no single place to link skills "when a worktree is
+   made".
+4. **BMAD 7 halts a skill on a customization key it does not declare,** has four customization layers
+   (`rules.toml`, `<skill>.toml`, `rules.user.toml`, `<skill>.user.toml`), inherits personal files from a
+   worktree's main checkout and from an outer workspace, and accepts `review = "auto"` in build-auto
+   only. `resolve_customization.py` merges without checking; `render_skill.py` is what halts.
+5. **The earlier `init` leaves an unmarked review entry in personal files,** so "remove our marked block"
+   does not clean up after it.
+6. **`afp update` runs the machine set-up without asking,** for every user of the public package.
+7. **Three existing BMAD 6 defects in `customize()`**: a team file with `review_layers = []`, a personal
+   file with an inline `workflow` table, and a personal file with no final newline after a
+   `review_layers` entry are each rewritten as invalid TOML before it raises. To be filed on their own.
+
+## Owner decisions (2026-12-21)
+
+- BMAD's skills belong to the project, not the machine. A folder never set up with the workflow loses
+  the `/bmad-*` skills.
+- Worktrees must keep BMAD for both Claude and Codex: skills are linked into them by the workflow.
+- The machine-wide links are removed only by an explicit command that first checks every recorded
+  project; `afp update` leaves them alone.
+- Where a project's own copy of a skill differs from the shared one, the project's copy wins; the check
+  lists every difference.
+- The mandatory review is guaranteed in a project's saved configuration. An explicit "skip review" at
+  invocation is a policy matter (`POLICY.md`), not something these stories prevent.
+
+## Stories, in order
+
+Each is groomed by two blind passes and approved in scope before any code, then reviewed independently.
+
+| | Story | Depends on | Expected size |
+| --- | --- | --- | --- |
+| 0a | Worktrees get the project's skills (see open choice below) | none | 3 |
+| 0b | The texts say "the project's own skills": the block `init` writes, `POLICY.md`, the workflow's skill, with a fallback to the workflow's or plugin's copy where a project has none | none | 2 |
+| 0c | An explicit command checks every recorded project, lists differing copies, then removes the machine-wide BMAD links this installer made; afterwards the machine set-up no longer creates them; undo restores them | 0a, 0b | 3 |
+| A1 | The workflow recognises a BMAD 7 project: detection, no BMAD 6 scaffold, project links, BMAD 6 output frozen by fixtures | 0c | 3 |
+| A2 | The independent review is effective in a BMAD 7 project's saved configuration, across all four layers, and nothing is written unless it is | A1 | 5 to 8; may split again |
+| B | `afp project setup` runs BMAD's installer when the machine asks for it, and stops on any failure | A2 | 3 |
+
+`bmad7-0-project-skills.md`, `bmad7-A-workflow.md` and `bmad7-B-installer.md` in this folder are the
+texts that were groomed; they are superseded by this list and kept as the record of what was reviewed.
+
+## Open choice for 0a
+
+How a worktree gets its skills, given finding 3:
+
+- **At session start.** The workflow's session hook, which already runs in every Claude and Codex
+  session, links the main checkout's skills into a linked worktree that lacks them, and adds the link
+  names to the repository's local exclude file so they are never committed. It covers every way a
+  worktree can be made. It changes the hook's stated contract ("read-only; never provisions a project").
+- **At checkout.** `init` installs a git `post-checkout` hook, which git runs after `git worktree add`.
+  It does nothing at session start, but must coexist with hook managers such as lefthook, and covers
+  only worktrees made after `init`.
+
+## Not covered by any story above
+
+- `workflow/terminal/bmad-context.py` loads BMAD 6 skills from the shared folder for the `agent`
+  terminal's discovery and party modes, whatever the project carries.
+- bmad-loop 0.13; the cloud plugin's BMAD 7 skills; moving a BMAD 6 repository to BMAD 7; the pilot.
