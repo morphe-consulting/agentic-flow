@@ -955,6 +955,31 @@ def set_loop_models(repo, cfg):
     ok(f"bmad-loop: builds on {ad['dev']['model']}, reviews on {ad['review']['model']} (.bmad-loop/policy.toml; commit it through a pull request)")
 
 
+BMAD7_SOURCE = "bmad-code-org/bmad-method"
+
+
+def bmad7_lock(repo):
+    """True when the repository holds a BMAD 7 install. The same rule as bmad7_lock in workflow/manage.py
+    (a test keeps the two in step): skills-lock.json names the `bmad` skill from the BMAD-METHOD
+    repository, compared whole and without regard to case; a lock of any other shape is not BMAD 7."""
+    try:
+        lock = json.loads((pathlib.Path(repo) / "skills-lock.json").read_text())
+    except (OSError, ValueError):
+        return False
+    skills = lock.get("skills") if isinstance(lock, dict) else None
+    entry = skills.get("bmad") if isinstance(skills, dict) else None
+    source = entry.get("source") if isinstance(entry, dict) else None
+    if not isinstance(source, str):
+        return False
+    source = source.strip().lower()
+    for prefix in ("https://github.com/", "http://github.com/", "git@github.com:", "github.com/"):
+        if source.startswith(prefix):
+            source = source[len(prefix):]
+    if source.endswith(".git"):
+        source = source[:-4]
+    return source.strip("/") == BMAD7_SOURCE
+
+
 def bmad7_install(repo, cfg, yes):
     """BMAD 7 for a repository, when this machine's settings name a version (bmad.version): BMAD's own
     installer, pinned to that version, puts its skills in the repository before the workflow's init,
@@ -964,12 +989,7 @@ def bmad7_install(repo, cfg, yes):
     version = b.get("version")
     if not version:
         return True
-    lock = repo / "skills-lock.json"
-    try:
-        skills = json.loads(lock.read_text()).get("skills", {})
-    except (OSError, ValueError):
-        skills = {}
-    if "BMAD-METHOD" in str((skills.get("bmad") or {}).get("source", "")):
+    if bmad7_lock(repo):
         ok("BMAD 7 already installed here (skills-lock.json)")
         return True
     if (repo / "_bmad" / "_config" / "manifest.yaml").exists():
@@ -1023,10 +1043,15 @@ def cmd_project_setup(a, cfg):
         if confirm("Run the workflow's init (adds only what is missing; never replaces files)?", True, yes):
             args = [sys.executable, str(dt / "manage.py"), "init", str(repo)] + (["--dev", a.dev] if a.dev else [])
             rc = subprocess.run(args).returncode
-            (ok if rc == 0 else bad)("workflow init done" if rc == 0 else f"workflow init failed (exit {rc})")
+            if rc:
+                # A failed init can leave the repository without its mandatory review: stop here,
+                # record nothing, and say so, instead of reporting a finished set-up.
+                bad(f"workflow init failed (exit {rc}); this project was not recorded. Fix the cause, then run this again")
+                return 1
+            ok("workflow init done")
         have = bmad_version(repo)
         latest = latest_bmad()
-        seven = (repo / "skills-lock.json").exists() and not have
+        seven = bmad7_lock(repo)
         if seven:
             say(f"  BMAD: this repository has BMAD 7 from its own installer (pinned in skills-lock.json); latest release {latest or '?'}")
         else:

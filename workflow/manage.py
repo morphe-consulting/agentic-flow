@@ -270,59 +270,34 @@ def merge_hooks(path, command, writer, replace_bmad=False):
         hooks[event]=groups
     writer.write(path,json.dumps(doc,indent=2)+'\n')
 
-def bmad_major(project):
-    # 7 when the project holds a BMAD 7 install (its installer writes skills-lock.json, naming the
-    # `bmad` router skill from the BMAD-METHOD repository); otherwise 6, the baseline this workflow ships.
-    try:
-        skills=json.loads((Path(project)/'skills-lock.json').read_text()).get('skills',{})
-        if 'BMAD-METHOD' in str(skills.get('bmad',{}).get('source','')): return 7
-    except (OSError,ValueError,AttributeError): pass
-    return 6
+BMAD7_SOURCE='bmad-code-org/bmad-method'
 
-def review_sets(skill, major):
-    # The lists of built-in reviews the mandatory independent review replaces, by list name.
-    # BMAD 6 has one list; BMAD 7 has two, and the skill's `review` setting picks between them.
-    if major>=7:
-        return {'quick_lenses':['quick'],
-                'thorough_lenses':['blind-hunter','edge-case-hunter','verification-gap','intent-alignment']}
-    return {'review_layers':['blind-hunter','edge-case-hunter','verification-gap',
-                             'intent-alignment' if skill=='bmad-build-auto' else 'acceptance-auditor']}
+def bmad7_lock(project):
+    # True when the project holds a BMAD 7 install: its installer writes skills-lock.json, in which the
+    # `bmad` router skill comes from the BMAD-METHOD repository. The repository is compared whole and
+    # without regard to case, so a look-alike name does not count, and a lock of any other shape is not
+    # BMAD 7. setup/afp.py carries the same rule (bmad7_lock there); a test keeps the two in step.
+    try: lock=json.loads((Path(project)/'skills-lock.json').read_text())
+    except (OSError,ValueError): return False
+    skills=lock.get('skills') if isinstance(lock,dict) else None
+    entry=skills.get('bmad') if isinstance(skills,dict) else None
+    source=entry.get('source') if isinstance(entry,dict) else None
+    if not isinstance(source,str): return False
+    source=source.strip().lower()
+    for prefix in ('https://github.com/','http://github.com/','git@github.com:','github.com/'):
+        if source.startswith(prefix): source=source[len(prefix):]
+    if source.endswith('.git'): source=source[:-4]
+    return source.strip('/')==BMAD7_SOURCE
+
+def bmad_major(project):
+    # 7 for a BMAD 7 install; otherwise 6, the baseline this workflow ships.
+    return 7 if bmad7_lock(project) else 6
 
 QA_LAYER='executable-codex-qa'
+LENS_SETS={'quick_lenses':['quick'],
+           'thorough_lenses':['blind-hunter','edge-case-hunter','verification-gap','intent-alignment']}
 
-def _drop_gate(parsed, sets):
-    # Remove our own entry wherever it is, even disabled or conditional, and any list left empty
-    # (an emptied list is written as `name = []`, which tables appended later cannot extend).
-    workflow=parsed.get('workflow')
-    if workflow is None: return
-    for name in sets:
-        layers=workflow.get(name)
-        if layers is None: continue
-        for i in range(len(layers)-1,-1,-1):
-            if layers[i].get('id')==QA_LAYER:del layers[i]
-        if not len(layers): del workflow[name]
-    # BMAD 7: `review = "none"` runs no review at all, so it cannot stand beside a mandatory one.
-    if 'quick_lenses' in sets and workflow.get('review')=='none': workflow['review']='quick'
-
-def customize(project, skill, writer, major=None):
-    major=bmad_major(project) if major is None else major
-    sets=review_sets(skill,major)
-    path=project/'_bmad/custom'/f'{skill}.toml'
-    text=read(path)
-    # Keep pre-existing customization tables verbatim; append/replace managed block.
-    a='# executable-workflow:start'; b='# executable-workflow:end'
-    text=re.sub(re.escape(a)+r'.*?'+re.escape(b),'',text,flags=re.S).rstrip()
-    # Append keyed review entries in their own tables. Same-ID entries already present
-    # are handled separately by the global policy rather than destroying team recipes.
-    doc=tomllib.loads(text) if text else {}
-    workflow=doc.get('workflow',{})
-    # Replace a pre-existing managed entry, even if it was disabled or conditional.
-    if any(x.get('id')==QA_LAYER for name in sets for x in workflow.get(name,[])) or \
-       ('quick_lenses' in sets and workflow.get('review')=='none'):
-        parsed=tomlkit.parse(text)
-        _drop_gate(parsed,sets)
-        text=tomlkit.dumps(parsed).rstrip()
-        doc=tomllib.loads(text)
+def review_recipe():
     recipe=f'''Run one fresh independent Codex/Astra QA via `agentic-flow qa` from
 {{project-root}}. Build the review prompt from the actual diff scope, acceptance
 criteria/spec, test evidence, and rework count; write large prompt text to a file
@@ -334,40 +309,141 @@ HALT_REWORK or provider/malformed-output failure blocks finalization, with the r
 The runner falls back to a fresh Claude reviewer only when Codex is unavailable.
 Never switch providers for a rejected or malformed review, or self-approve. If
 EXECUTABLE_QA_SESSION=1, perform this review directly instead of launching another session.'''
+    return recipe
+
+def _customize6(project, skill, writer):
+    path=project/'_bmad/custom'/f'{skill}.toml'
+    text=read(path)
+    # Keep pre-existing customization tables verbatim; append/replace managed block.
+    a='# executable-workflow:start'; b='# executable-workflow:end'
+    text=re.sub(re.escape(a)+r'.*?'+re.escape(b),'',text,flags=re.S).rstrip()
+    # Append keyed review layers in their own tables. Same-ID entries already present
+    # are handled separately by the global policy rather than destroying team recipes.
+    doc=tomllib.loads(text) if text else {}
+    # Replace a pre-existing managed layer, even if it was disabled or conditional.
+    if any(x.get('id')=='executable-codex-qa' for x in doc.get('workflow',{}).get('review_layers',[])):
+        parsed=tomlkit.parse(text)
+        layers=parsed['workflow']['review_layers']
+        for i in range(len(layers)-1,-1,-1):
+            if layers[i].get('id')=='executable-codex-qa':del layers[i]
+        # An emptied list is written as `review_layers = []`, which the tables appended below cannot extend.
+        if not len(layers): del parsed['workflow']['review_layers']
+        text=tomlkit.dumps(parsed).rstrip()
+        doc=tomllib.loads(text)
+    ids={x.get('id') for x in doc.get('workflow',{}).get('review_layers',[])}
+    disabled=['blind-hunter','edge-case-hunter','verification-gap',
+              'intent-alignment' if skill=='bmad-build-auto' else 'acceptance-auditor']
     block=[a]
-    for name,disabled in sets.items():
-        ids={x.get('id') for x in doc.get('workflow',{}).get(name,[])}
-        for layer in disabled:
-            if layer not in ids:
-                block += [f'[[workflow.{name}]]',f'id = "{layer}"','instruction = ""','']
-        block += [f'[[workflow.{name}]]',f'id = "{QA_LAYER}"',
-                  'name = "Independent Codex/Astra QA"',f'instruction = {json.dumps(recipe)}','']
-    block[-1]=b
+    for layer in disabled:
+        if layer not in ids:
+            block += ['[[workflow.review_layers]]',f'id = "{layer}"','instruction = ""','']
+    recipe=review_recipe()
+    if 'executable-codex-qa' not in ids:
+        block += ['[[workflow.review_layers]]','id = "executable-codex-qa"',
+                  'name = "Independent Codex/Astra QA"',f'instruction = {json.dumps(recipe)}']
+    block += [b]
     writer.write(path,text+'\n\n'+'\n'.join(block)+'\n')
     # Personal customization is the last layer. Preserve its other settings but
     # keep this explicitly mandatory review present and unconditional.
     personal=path.with_name(f'{skill}.user.toml')
     if personal.exists():
         parsed=tomlkit.parse(personal.read_text())
-        _drop_gate(parsed,sets)
         if 'workflow' not in parsed:parsed['workflow']=tomlkit.table()
-        for name in sets:
-            if name not in parsed['workflow']:parsed['workflow'][name]=tomlkit.aot()
-            layer=tomlkit.table();layer['id']=QA_LAYER
-            layer['name']='Independent Codex/Astra QA';layer['instruction']=recipe
-            parsed['workflow'][name].append(layer)
+        if 'review_layers' not in parsed['workflow']:parsed['workflow']['review_layers']=tomlkit.aot()
+        layers=parsed['workflow']['review_layers']
+        for i in range(len(layers)-1,-1,-1):
+            if layers[i].get('id')=='executable-codex-qa':del layers[i]
+        layer=tomlkit.table();layer['id']='executable-codex-qa'
+        layer['name']='Independent Codex/Astra QA';layer['instruction']=recipe
+        layers.append(layer)
         writer.write(personal,tomlkit.dumps(parsed))
-    for name in sets:
-        effective={};review=None
-        for source in [path,personal]:
-            if source.exists():
-                loaded=tomllib.loads(source.read_text()).get('workflow',{})
-                review=loaded.get('review',review)
-                for layer in loaded.get(name,[]):
-                    effective[layer.get('id')]=layer
-        gate=effective.get(QA_LAYER,{})
-        if gate.get('instruction')!=recipe or gate.get('when') or review=='none':
+    effective={}
+    for source in [path,personal]:
+        if source.exists():
+            for layer in tomllib.loads(source.read_text()).get('workflow',{}).get('review_layers',[]):
+                effective[layer.get('id')]=layer
+    gate=effective.get('executable-codex-qa',{})
+    if gate.get('instruction')!=recipe or gate.get('when'):
+        raise ValueError(f'Mandatory Codex QA is not effective for {project}/{skill}')
+
+def _lens_table(values):
+    table=tomlkit.table()
+    for key,value in values.items(): table[key]=value
+    return table
+
+def _enforce_lenses(parsed, recipe):
+    # One customization layer, BMAD 7. Afterwards both review sets are arrays of tables in which every
+    # built-in lens is switched off and the mandatory review is the last entry; the layer's own extra
+    # lenses stay as they were. An array written inline, or empty, is rewritten as tables, because an
+    # inline array cannot be extended. `review = "none"` would run no review at all, so it becomes quick.
+    if 'workflow' not in parsed: parsed['workflow']=tomlkit.table()
+    workflow=parsed['workflow']
+    if isinstance(workflow,tomlkit.items.InlineTable):
+        # `workflow = { ... }` on one line cannot hold tables; rewrite it as a [workflow] table.
+        plain=workflow.unwrap(); del parsed['workflow']
+        workflow=tomlkit.table()
+        for key,value in plain.items():
+            if key not in LENS_SETS: workflow[key]=value
+        parsed['workflow']=workflow
+        for key in LENS_SETS:
+            if key in plain: workflow[key]=plain[key]
+    if not isinstance(workflow.unwrap() if hasattr(workflow,'unwrap') else workflow,dict):
+        raise ValueError('workflow is not a table')
+    if workflow.get('review')=='none': workflow['review']='quick'
+    for name,builtin in LENS_SETS.items():
+        current=workflow.get(name)
+        plain=current.unwrap() if hasattr(current,'unwrap') else current
+        if plain is not None and (not isinstance(plain,list) or any(not isinstance(x,dict) for x in plain)):
+            raise ValueError(f'workflow.{name} is not a list of lenses')
+        wanted=[]
+        for entry in (plain or []):
+            if entry.get('id')==QA_LAYER or entry.get('id') in builtin: continue
+            wanted.append(entry)
+        wanted += [{'id':lens,'instruction':''} for lens in builtin]
+        wanted.append({'id':QA_LAYER,'name':'Independent Codex/Astra QA','instruction':recipe})
+        if isinstance(current,tomlkit.items.AoT) and plain==wanted: continue   # already as required
+        if isinstance(current,tomlkit.items.AoT):
+            # Edit in place so the layer's own lenses keep their position and formatting.
+            for i in range(len(current)-1,-1,-1):
+                if current[i].get('id')==QA_LAYER or current[i].get('id') in builtin: del current[i]
+            if len(current):
+                for entry in wanted[len(current):]: current.append(_lens_table(entry))
+                continue
+            del workflow[name]
+        elif current is not None:
+            del workflow[name]
+        fresh=tomlkit.aot()
+        for entry in wanted: fresh.append(_lens_table(entry))
+        workflow[name]=fresh
+
+def _customize7(project, skill, writer):
+    recipe=review_recipe()
+    path=project/'_bmad/custom'/f'{skill}.toml'
+    personal=path.with_name(f'{skill}.user.toml')
+    for source in [path,personal]:
+        if source!=path and not source.exists(): continue   # the team layer is created; a personal one is not
+        parsed=tomlkit.parse(read(source))
+        _enforce_lenses(parsed,recipe)
+        text=tomlkit.dumps(parsed)
+        tomllib.loads(text)                                  # never write a file that does not parse
+        writer.write(source,text)
+    # What a session resolves: lenses are merged by id, the personal layer over the team layer.
+    review=None; effective={name:{} for name in LENS_SETS}
+    for source in [path,personal]:
+        if not source.exists(): continue
+        loaded=tomllib.loads(source.read_text()).get('workflow',{})
+        review=loaded.get('review',review)
+        for name in LENS_SETS:
+            for lens in loaded.get(name,[]): effective[name][lens.get('id')]=lens
+    for name,builtin in LENS_SETS.items():
+        gate=effective[name].get(QA_LAYER,{})
+        active=[lens for lens in builtin if effective[name].get(lens,{}).get('instruction')!='']
+        if gate.get('instruction')!=recipe or gate.get('when') or active or review=='none':
             raise ValueError(f'Mandatory Codex QA is not effective for {project}/{skill}')
+
+def customize(project, skill, writer, major=None):
+    major=bmad_major(project) if major is None else major
+    return _customize7(project,skill,writer) if major>=7 else _customize6(project,skill,writer)
 
 def configure_loop(project, writer, dev=None):
     profile = f'''name = "executable-review"
