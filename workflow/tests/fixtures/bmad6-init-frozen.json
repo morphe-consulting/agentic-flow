@@ -244,6 +244,240 @@
    "325c7237bbb57663cc0ac491899d97cda22025fb93cc0a0874814d1c04e5bd4e"
   ]
  },
+ "custom-review": {
+  ".agentic-flow.json": [
+   "file",
+   420,
+   "491024fa0c1813e6af43ba5d10033294c3efbe369f45bc6f00b34647a1fae799"
+  ],
+  ".agents": [
+   "dir"
+  ],
+  ".agents/skills": [
+   "dir"
+  ],
+  ".agents/skills/agentic-flow": [
+   "link",
+   "<ROOT>/skills/agentic-flow"
+  ],
+  ".agents/skills/bmad-a": [
+   "link",
+   "<ROOT>/skills/bmad-a"
+  ],
+  ".agents/skills/bmad-b": [
+   "link",
+   "<ROOT>/skills/bmad-b"
+  ],
+  ".agents/skills/executable-workflow": [
+   "link",
+   "<ROOT>/skills/executable-workflow"
+  ],
+  ".bmad-loop": [
+   "dir"
+  ],
+  ".bmad-loop/bmad_loop_hook.py": [
+   "file",
+   420,
+   "6d36d3fecf8feb5e365a1540fb6d79e2011f2c86c021fbc3d3d9afa4d0cce878"
+  ],
+  ".bmad-loop/policy.toml": [
+   "file",
+   420,
+   "cb8bd37cb1caebc893f935b108bc9b339d4e431c13df259d05aec0855899aca9"
+  ],
+  ".bmad-loop/profiles": [
+   "dir"
+  ],
+  ".bmad-loop/profiles/executable-review.toml": [
+   "file",
+   420,
+   "ca7edd25c12416fec57cf933e5b0d0e3d3d2c9671dfd2450547ed54b662e5623"
+  ],
+  ".claude": [
+   "dir"
+  ],
+  ".claude/settings.json": [
+   "file",
+   420,
+   "36f6b8df239be1d946e861078dfd3ac0eb60edce100ca7b4376b1f43c7ba87b6"
+  ],
+  ".claude/skills": [
+   "dir"
+  ],
+  ".claude/skills/agentic-flow": [
+   "link",
+   "<ROOT>/skills/agentic-flow"
+  ],
+  ".claude/skills/bmad-a": [
+   "link",
+   "<ROOT>/skills/bmad-a"
+  ],
+  ".claude/skills/bmad-b": [
+   "link",
+   "<ROOT>/skills/bmad-b"
+  ],
+  ".claude/skills/executable-workflow": [
+   "link",
+   "<ROOT>/skills/executable-workflow"
+  ],
+  ".codex": [
+   "dir"
+  ],
+  ".codex/hooks.json": [
+   "file",
+   420,
+   "36f6b8df239be1d946e861078dfd3ac0eb60edce100ca7b4376b1f43c7ba87b6"
+  ],
+  "AGENTS.md": [
+   "file",
+   420,
+   "4061a5c61d204b4585d6b480f4b5a0bf3391d3b9b73aa794c9f3930fa68fdde0"
+  ],
+  "CLAUDE.md": [
+   "file",
+   420,
+   "4061a5c61d204b4585d6b480f4b5a0bf3391d3b9b73aa794c9f3930fa68fdde0"
+  ],
+  "_bmad": [
+   "dir"
+  ],
+  "_bmad/config.toml": [
+   "file",
+   420,
+   "b32e89ef8624885e8548a2ede0015e5e5a784132702e758843ec09f0e6f7ade1"
+  ],
+  "_bmad/custom": [
+   "dir"
+  ],
+  "_bmad/custom/bmad-build-auto.toml": [
+   "file",
+   420,
+   "41579fccee869d1b0a7fb95829afb82716c1e61efa9bdb62a397686ab7a9becb"
+  ],
+  "_bmad/custom/bmad-code-review.toml": [
+   "file",
+   420,
+   "a39a8f6648f4a72d83fe69a7a252add8a10c6dbf6cc5e6b4ee50bb5bd60d566c"
+  ],
+  "_bmad/custom/bmad-code-review.user.toml": [
+   "file",
+   420,
+   "0d855f39c44ff8ee42fb96d335c0d838305f63d010c298169e79e0fdb9c95bf0"
+  ]
+ },
+ "customize custom bmad-build-auto": {
+  "_bmad": [
+   "dir"
+  ],
+  "_bmad/custom": [
+   "dir"
+  ],
+  "_bmad/custom/bmad-build-auto.toml": [
+   "file",
+   420,
+   "e622b6b3922368e27966939db32f8430a60e745f244cc99a758e2b1f56ef9f06"
+  ],
+  "_bmad/custom/bmad-build-auto.user.toml": [
+   "file",
+   420,
+   "8252e55a98cfcfd62d2be8bbb4f25274caa684477d3954b746c95ace4c9301c3"
+  ],
+  "_bmad/custom/bmad-code-review.toml": [
+   "file",
+   420,
+   "ac4514bba7b89d9947c58764f181b823060701fe825bd553ff2f042439859c01"
+  ]
+ },
+ "customize custom bmad-code-review": {
+  "_bmad": [
+   "dir"
+  ],
+  "_bmad/custom": [
+   "dir"
+  ],
+  "_bmad/custom/bmad-build-auto.toml": [
+   "file",
+   420,
+   "fbc7e15edba6b2ec0bfebc0176ef47bbd7ba69d79414f06fc00284164a72759b"
+  ],
+  "_bmad/custom/bmad-build-auto.user.toml": [
+   "file",
+   420,
+   "b99a9abf47b829921d00ddf32e2a5f6ea09dd46905a91c5120b6fa4537c18da3"
+  ],
+  "_bmad/custom/bmad-code-review.toml": [
+   "file",
+   420,
+   "325c7237bbb57663cc0ac491899d97cda22025fb93cc0a0874814d1c04e5bd4e"
+  ]
+ },
+ "customize custom-review bmad-build-auto": {
+  "_bmad": [
+   "dir"
+  ],
+  "_bmad/custom": [
+   "dir"
+  ],
+  "_bmad/custom/bmad-build-auto.toml": [
+   "file",
+   420,
+   "41579fccee869d1b0a7fb95829afb82716c1e61efa9bdb62a397686ab7a9becb"
+  ],
+  "_bmad/custom/bmad-code-review.toml": [
+   "file",
+   420,
+   "7ad7d6be2176c2654100a9b21ce65d79680b7e11f65bf5611018bdd9b268b0c1"
+  ],
+  "_bmad/custom/bmad-code-review.user.toml": [
+   "file",
+   420,
+   "a9c18f26f6eb24c5e0e4af2f1e4f74cba9d3aa284ca1be108b0e806fbc78359b"
+  ]
+ },
+ "customize custom-review bmad-code-review": {
+  "_bmad": [
+   "dir"
+  ],
+  "_bmad/custom": [
+   "dir"
+  ],
+  "_bmad/custom/bmad-code-review.toml": [
+   "file",
+   420,
+   "a39a8f6648f4a72d83fe69a7a252add8a10c6dbf6cc5e6b4ee50bb5bd60d566c"
+  ],
+  "_bmad/custom/bmad-code-review.user.toml": [
+   "file",
+   420,
+   "0d855f39c44ff8ee42fb96d335c0d838305f63d010c298169e79e0fdb9c95bf0"
+  ]
+ },
+ "customize empty bmad-build-auto": {
+  "_bmad": [
+   "dir"
+  ],
+  "_bmad/custom": [
+   "dir"
+  ],
+  "_bmad/custom/bmad-build-auto.toml": [
+   "file",
+   420,
+   "41579fccee869d1b0a7fb95829afb82716c1e61efa9bdb62a397686ab7a9becb"
+  ]
+ },
+ "customize empty bmad-code-review": {
+  "_bmad": [
+   "dir"
+  ],
+  "_bmad/custom": [
+   "dir"
+  ],
+  "_bmad/custom/bmad-code-review.toml": [
+   "file",
+   420,
+   "4bcc9083fb8cd68e26302ede2d6a8d1a6d733dbac3d11c285c441385172c6ced"
+  ]
+ },
  "empty": {
   ".agentic-flow.json": [
    "file",

@@ -2328,8 +2328,8 @@ class Bmad7Recognise(SkillsCase):
                 else: out[rel]=['file',stat.S_IMODE(path.stat().st_mode),hashlib.sha256(plain(path.read_bytes())).hexdigest()]
             dirs[:]=[d for d in dirs if not (Path(folder)/d).is_symlink()]
         return out
-    def start(self,state):
-        P=self.base/f'six-{state}';P.mkdir()
+    def start(self,state,name=None):
+        P=self.base/(name or f'six-{state}');P.mkdir()
         if state=='existing':
             (P/'AGENTS.md').write_text('# Mine\n\nKeep this.\n');(P/'CLAUDE.md').write_text('@AGENTS.md\n')
             (P/'.claude').mkdir();(P/'.claude/settings.json').write_text('{"hooks": {"Stop": []}, "other": 1}\n')
@@ -2349,8 +2349,12 @@ class Bmad7Recognise(SkillsCase):
             (P/'_bmad/custom/bmad-build-auto.toml').write_text('# team\n[workflow]\nreview = "none"\nactivation_steps_append = ["say hello"]\n\n[[workflow.review_layers]]\nid = "team-lens"\ninstruction = "look twice"\n')
             (P/'_bmad/custom/bmad-build-auto.user.toml').write_text('[workflow]\nreview = "none"\n\n[[workflow.review_layers]]\nid = "executable-codex-qa"\ninstruction = ""\nwhen = "never"\n')
             (P/'_bmad/custom/bmad-code-review.toml').write_text('[agent]\nicon = "x"\n')
+        elif state=='custom-review':                             # the other skill's personal layer, and none for build-auto
+            (P/'_bmad/custom').mkdir(parents=True)
+            (P/'_bmad/custom/bmad-code-review.toml').write_text('[workflow]\nreview = "none"\nother = 3\n\n[[workflow.review_layers]]\nid = "blind-hunter"\ninstruction = "team keeps this one"\n')
+            (P/'_bmad/custom/bmad-code-review.user.toml').write_text('# mine\n[workflow]\nreview = "none"\nnote = "x"\n')
         return P
-    STATES=('empty','existing','legacy','align','owning','leftover','lock-other','custom')
+    STATES=('empty','existing','legacy','align','owning','leftover','lock-other','custom','custom-review')
     def init(self,P):
         out=io.StringIO()
         with contextlib.redirect_stdout(out): w=m.Writer();m.init(P,w);w.finish()
@@ -2362,11 +2366,16 @@ class Bmad7Recognise(SkillsCase):
         got={}
         for state in self.STATES:
             P=self.start(state);self.init(P);got[state]=self.frozen(P)
+        for state in ('custom','custom-review','empty'):                 # customize() called by itself, for each skill
+            for skill in ('bmad-build-auto','bmad-code-review'):
+                P=self.start(state,f'only-{state}-{skill}')
+                w=m.Writer();m.customize(P,skill,w);got[f'customize {state} {skill}']=self.frozen(P)
         if os.environ.get('BMAD6_FROZEN_WRITE'):
             self.FIXTURE.parent.mkdir(exist_ok=True);self.FIXTURE.write_text(json.dumps(got,indent=1,sort_keys=True)+'\n')
         want=json.loads(self.FIXTURE.read_text())
         self.assertEqual(sorted(got),sorted(want))
-        for state in self.STATES: self.assertEqual(got[state],want[state],state)
+        for state in got: self.assertEqual(got[state],want[state],state)
+        self.assertIn('_bmad/custom/bmad-code-review.user.toml',want['customize custom-review bmad-code-review'])
         self.assertIn('_bmad/custom/bmad-build-auto.toml',want['empty']);self.assertIn('_bmad/config.toml',want['empty'])   # the fixture is of BMAD 6 writes
 
     def test_which_locks_mean_bmad_7(self):
@@ -2391,6 +2400,9 @@ class Bmad7Recognise(SkillsCase):
         yield lambda:lock.write_bytes(b'\xef\xbb\xbf'+self.LOCK7.encode()),'cannot be read as JSON'
         yield lambda:lock.write_bytes(b'\xff\xfe{}'),'cannot be read as JSON'
         yield lambda:lock.write_text('['*200000),'cannot be read as JSON'
+        yield lambda:lock.write_text('{"skills": {"bmad": {"source": NaN}}}'),'cannot be read as JSON'      # what Python's reader lets through
+        yield lambda:lock.write_text('{"skills": {"bmad": {"source": "bmad-code-org/BMAD-METHOD"}}, "extra": Infinity}'),'cannot be read as JSON'
+        yield lambda:lock.write_text('{"n": -Infinity}'),'cannot be read as JSON'
         yield lambda:os.symlink(good,lock),'is not a regular file'                      # a link, even to a good lock
         yield lambda:os.symlink(self.base/'nowhere',lock),'is not a regular file'       # and a dangling one
         yield lambda:lock.mkdir(),'is not a regular file'
@@ -2406,6 +2418,15 @@ class Bmad7Recognise(SkillsCase):
                 self.assertIn(say,str(stop.exception));self.assertIn(str(lock),str(stop.exception));self.assertIn("BMAD version cannot be told",str(stop.exception))
                 self.assertEqual(w.changes,[]);self.assertEqual(_snapshot(P),before);self.assertFalse(os.path.lexists(m.ROOT/'backups'))
             os.rmdir(lock) if lock.is_dir() and not lock.is_symlink() else os.remove(lock)
+        lock.write_text(self.LOCK7);before=_snapshot(P);real=Path.read_bytes                        # a regular lock that cannot be read
+        def unreadable(path,*a,**kw):
+            if Path(path).name=='skills-lock.json': raise PermissionError(13,'Permission denied',str(path))
+            return real(path,*a,**kw)
+        for call in (lambda w:m.init(P,w),lambda w:m.customize(P,'bmad-code-review',w)):
+            w=m.Writer()
+            with mock.patch.object(Path,'read_bytes',unreadable),self.assertRaises(ValueError) as stop,contextlib.redirect_stdout(io.StringIO()): call(w)
+            self.assertIn('cannot be read as JSON',str(stop.exception));self.assertIn('Permission denied',str(stop.exception))
+            self.assertEqual(w.changes,[]);self.assertEqual(_snapshot(P),before);self.assertFalse(os.path.lexists(m.ROOT/'backups'))
     def seven_against_six(self,build,drop,keep_links):
         # The same start twice, once with BMAD 7's lock: init must leave the two alike but for what the test names.
         six=self.base/'twin-six';seven=self.base/'twin-seven'

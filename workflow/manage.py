@@ -1261,7 +1261,8 @@ def bmad_generation(project):
     if not os.path.lexists(path): return 6
     unknown = "this project's BMAD version cannot be told"
     if path.is_symlink() or not path.is_file(): raise ValueError(f'{path} is not a regular file: {unknown}')
-    try: lock = json.loads(path.read_bytes().decode('utf-8'))
+    def not_json(text): raise ValueError(f'{text} is not JSON')   # Python's reader would let NaN and Infinity through
+    try: lock = json.loads(path.read_bytes().decode('utf-8'), parse_constant=not_json)
     except (OSError, ValueError, RecursionError) as error: raise ValueError(f'{path} cannot be read as JSON ({error}): {unknown}')
     if not isinstance(lock, dict): raise ValueError(f'{path} does not hold a JSON object: {unknown}')
     skills = lock.get('skills'); bmad = skills.get('bmad') if isinstance(skills, dict) else None
