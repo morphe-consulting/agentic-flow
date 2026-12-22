@@ -95,7 +95,7 @@ mutation checks. One Codex review, run in the cloud session (Codex is signed in 
 fixes the findings that are real behaviour defects, lists the others in the pull request as follow-ups,
 and asks the owner once to merge.
 
-Follow-ups closed (branch `bmad7/follow-ups`, tests only):
+Follow-ups closed (merged, PR #12, tests only):
 
 - 0c (M7): `afp update` (which runs `afp install`) and `afp project setup` are run in-process and no command
   they start contains `machine`.
