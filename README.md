@@ -113,7 +113,11 @@ afp project setup <path to the repository> --name <Project>
 It adds only what is missing (the workflow's settings, the BMAD skills, hooks, the instruction
 block in `CLAUDE.md` and `AGENTS.md`) and never replaces a file. A BMAD 7 repository (its
 `skills-lock.json` names BMAD's own repository) gets no BMAD 6 skills, scaffold or review
-customization from set-up: its BMAD files are left as they are. A repository that already has BMAD
+customization from set-up: its BMAD files are left as they are. Once BMAD's own setup has run there,
+set-up adds the mandatory independent review to the two team files under `_bmad/custom` (one block,
+from `# agentic-flow:review:start`), has BMAD's resolver confirm it is effective across every layer,
+and otherwise puts the files back and stops, saying what to change; it will never edit what a team
+or a person wrote there. A repository that already has BMAD
 skills of its own gets none of the workflow's added, and nothing in its skill folders is changed or
 removed; the one thing set-up may add there is a relative link in `.agents/skills` (to
 `../../.claude/skills/<name>`) for a real `.claude/skills` skill whose name is free, so Codex sees it. In

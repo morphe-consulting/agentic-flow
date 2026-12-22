@@ -24,6 +24,7 @@ import stat
 import shlex
 import subprocess
 import sys
+import tempfile
 import tomllib
 import tomlkit
 import yaml
@@ -1252,6 +1253,214 @@ def merge_hooks(path, command, writer, replace_bmad=False):
         hooks[event]=groups
     writer.write(path,json.dumps(doc,indent=2)+'\n')
 
+# ---- the independent review in a BMAD 7 project (story A2): one marked block, checked by BMAD's own resolver ----
+REVIEW_SKILLS = ('bmad-build-auto', 'bmad-code-review')
+REVIEW_ID = 'executable-codex-qa'
+REVIEW_NAME = 'Independent Codex/Astra QA'
+REVIEW_LISTS = ('quick_lenses', 'thorough_lenses')
+B7_START, B7_END = '# agentic-flow:review:start', '# agentic-flow:review:end'
+B6_START, B6_END = '# executable-workflow:start', '# executable-workflow:end'
+RESOLVER = '_bmad/scripts/resolve_customization.py'
+RESOLVER_SECONDS = 60
+
+def review_recipe():
+    # The instruction of the mandatory review: the same text in a BMAD 6 and a BMAD 7 project.
+    return f'''Run one fresh independent Codex/Astra QA via `agentic-flow qa` from
+{{project-root}}. Build the review prompt from the actual diff scope, acceptance
+criteria/spec, test evidence, and rework count; write large prompt text to a file
+and use `agentic-flow qa-file <output.json> <prompt-file>`. Include blind-spot,
+edge-case, verification-gap, and intent/acceptance checks in that single review.
+Do not interpolate diff text into shell code. Read the resulting JSON and findings.
+Only is_error=false with verdict=APPROVE passes. REQUEST_CHANGES goes to implementation;
+HALT_REWORK or provider/malformed-output failure blocks finalization, with the reason.
+The runner falls back to a fresh Claude reviewer only when Codex is unavailable.
+Never switch providers for a rejected or malformed review, or self-approve. If
+EXECUTABLE_QA_SESSION=1, perform this review directly instead of launching another session.'''
+
+def bmad7_skill_folder(project, skill):
+    # Where the project has the skill as real files with BMAD's own settings file, or None.
+    for folder in ('.agents/skills', '.claude/skills'):
+        path = Path(project)/folder/skill; shipped = path/'customize.toml'
+        if _is_real_skill(path) and shipped.is_file() and not shipped.is_symlink(): return path
+    return None
+
+def bmad7_missing(project):
+    # What a BMAD 7 project still lacks before the review can be written and checked; empty when it is ready.
+    project = Path(project); missing = []
+    for skill in REVIEW_SKILLS:
+        if bmad7_skill_folder(project, skill) is None: missing.append(f'the skill {skill} is not installed')
+    for rel, what in ((RESOLVER, "BMAD's resolver"), ('_bmad/config.toml', "BMAD's configuration")):
+        if (project/rel).is_symlink() or not (project/rel).is_file(): missing.append(f"{what} is missing ({rel}): BMAD's own setup has not been run")
+    return missing
+
+def _without_block(data, start, end, path, last):
+    # data without the lines from the start marker to the end marker. Each marker must be there once or not at all,
+    # alone on its line and in order; with `last`, nothing but blank lines may follow the block.
+    lines = data.splitlines(keepends=True)
+    starts = [i for i, line in enumerate(lines) if line.strip() == start.encode()]
+    ends = [i for i, line in enumerate(lines) if line.strip() == end.encode()]
+    if not starts and not ends: return data
+    if len(starts) != 1 or len(ends) != 1 or starts[0] > ends[0]:
+        raise ValueError(f'{path}: the markers {start} and {end} are not one pair in order; put the file right by hand')
+    if last and any(line.strip() for line in lines[ends[0]+1:]):
+        raise ValueError(f'{path}: there is content after {end}; move it above {start}, which must stay the last part of the file')
+    return b''.join(lines[:starts[0]] + lines[ends[0]+1:])
+
+def bmad7_shipped_ids(folder):
+    # The lens ids BMAD ships for the skill, by list. The block blanks these and adds the review lens.
+    shipped = tomllib.loads((Path(folder)/'customize.toml').read_bytes().decode('utf-8'))
+    out = {}
+    for name in REVIEW_LISTS:
+        entries = shipped.get('workflow', {}).get(name, [])
+        out[name] = [entry['id'] for entry in entries if isinstance(entry, dict) and isinstance(entry.get('id'), str)]
+    return out
+
+def bmad7_block(ids, newline='\n'):
+    lines = [B7_START, '# Written by agentic-flow init. The mandatory independent review; the built-in lenses are folded into it.']
+    for name in REVIEW_LISTS:
+        for lens in ids[name]: lines += [f'[[workflow.{name}]]', f'id = {json.dumps(lens)}', 'instruction = ""', '']
+        lines += [f'[[workflow.{name}]]', f'id = {json.dumps(REVIEW_ID)}', f'name = {json.dumps(REVIEW_NAME)}',
+                  f'instruction = {json.dumps(review_recipe())}', '']
+    return newline.join(lines[:-1] + [B7_END, ''])
+
+def bmad7_team_file(project, skill, folder):
+    # (path, the bytes there now or None, the bytes to write). Raises, before anything is written, when the team's
+    # file is not one this command may add its block to; the team puts it right, the command never rewrites it.
+    project = Path(project); path = project/'_bmad/custom'/f'{skill}.toml'
+    for part in (project/'_bmad', project/'_bmad/custom', path):
+        if part.is_symlink(): raise ValueError(f'{part} is a symlink: the review is not written through a link')
+    if os.path.lexists(path) and not path.is_file(): raise ValueError(f'{path} is not a regular file')
+    old = path.read_bytes() if path.is_file() else None
+    data = old or b''; mark = b'\xef\xbb\xbf' if data.startswith(b'\xef\xbb\xbf') else b''
+    body = data[len(mark):]
+    try: body.decode('utf-8')
+    except ValueError: raise ValueError(f'{path} is not UTF-8')
+    body = _without_block(_without_block(body, B7_START, B7_END, path, True), B6_START, B6_END, path, False)
+    try: team = tomllib.loads(body.decode('utf-8'))
+    except ValueError as error: raise ValueError(f'{path} is not valid TOML ({error})')
+    ids = bmad7_shipped_ids(folder)
+    reserved = {REVIEW_ID} | {lens for name in REVIEW_LISTS for lens in ids[name]}   # in either list, whichever it ships in
+    for name in REVIEW_LISTS:
+        entries = team.get('workflow', {}).get(name, []) if isinstance(team.get('workflow', {}), dict) else []
+        for entry in (entries if isinstance(entries, list) else []):
+            lens = entry.get('id') if isinstance(entry, dict) else None
+            if lens in reserved:
+                raise ValueError(f"{path} has its own entry for the lens {lens!r} in workflow.{name}. That lens is the mandatory "
+                                 "review's to set: remove the entry, then run this again")
+    newline = '\r\n' if b'\r\n' in body else '\n'
+    lines = body.splitlines(keepends=True)
+    while lines and not lines[-1].strip(): lines.pop()   # whole blank lines at the end only: the team's last line keeps every byte
+    kept = b''.join(lines)
+    join = (b'' if kept.endswith(b'\n') else newline.encode()) + newline.encode() if kept else b''
+    fresh = mark + kept + join + bmad7_block(ids, newline).encode()
+    try: tomllib.loads(fresh[len(mark):].decode('utf-8'))
+    except ValueError as error:
+        raise ValueError(f'{path}: the review cannot be added as [[workflow.quick_lenses]] and [[workflow.thorough_lenses]] tables '
+                         f'after what the file holds ({error}). Write those lists as tables, not inline, then run this again')
+    return path, old, fresh
+
+def _resolver(project, folder, *flags):
+    # BMAD's own resolver for one skill, as (exit code, parsed output or None, what went wrong or None).
+    command = [sys.executable, str(Path(project)/RESOLVER), '--skill', str(folder), '--project-root', str(project), *flags]
+    try: done = subprocess.run(command, cwd=project, capture_output=True, timeout=RESOLVER_SECONDS,
+                               env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1'))
+    except subprocess.TimeoutExpired: return None, None, f"BMAD's resolver did not finish in {RESOLVER_SECONDS} seconds"
+    except OSError as error: return None, None, f"BMAD's resolver could not be run ({error.strerror or error})"
+    try: output = json.loads(done.stdout.decode('utf-8'))
+    except ValueError:
+        said = done.stderr.decode('utf-8', 'replace').strip().splitlines()
+        return done.returncode, None, f"BMAD's resolver gave no result (exit {done.returncode}" + (f': {said[-1]}' if said else '') + ')'
+    return done.returncode, output, None
+
+def bmad7_effective(project, skill, folder):
+    # (problems, files BMAD's check read). No problems: the review is effective for this skill, by BMAD's own merge.
+    problems = []; files = []
+    code, check, wrong = _resolver(project, folder, '--check')
+    if wrong: problems.append(wrong)
+    elif not isinstance(check, dict) or check.get('ok') is not True or code != 0:
+        errors = check.get('errors', []) if isinstance(check, dict) else []
+        for error in (errors if isinstance(errors, list) else []):
+            if not isinstance(error, dict): problems.append(f"BMAD's check: {error}"); continue
+            where = ', '.join(f'{key} {error[key]}' for key in ('file', 'key') if error.get(key) and str(error[key]) not in str(error.get('message')))
+            problems.append(f"BMAD's check: {error.get('message')}" + (f' ({where})' if where else ''))
+        if not problems: problems.append(f"BMAD's check did not pass (exit {code})")
+    if isinstance(check, dict) and isinstance(check.get('checked_files'), list): files = [str(f) for f in check['checked_files']]
+    code, merged, wrong = _resolver(project, folder)
+    if wrong: return problems + [wrong], files
+    workflow = merged.get('workflow') if isinstance(merged, dict) else None
+    if code != 0 or not isinstance(workflow, dict): return problems + [f"BMAD's resolver gave no workflow settings (exit {code})"], files
+    allowed = ('quick', 'thorough', 'auto') if skill == 'bmad-build-auto' else ('quick', 'thorough')
+    if workflow.get('review') not in allowed:
+        problems.append(f"workflow.review is {workflow.get('review')!r}; it must be one of {', '.join(allowed)}")
+    ids = bmad7_shipped_ids(folder); recipe = review_recipe()
+    for name in REVIEW_LISTS:
+        entries = workflow.get(name); entries = entries if isinstance(entries, list) else []
+        ours = [entry for entry in entries if isinstance(entry, dict) and entry.get('id') == REVIEW_ID]
+        if len(ours) != 1: problems.append(f'workflow.{name} holds the review lens {REVIEW_ID} {len(ours)} times, not once')
+        elif ours[0].get('instruction') != recipe: problems.append(f'workflow.{name}: the review lens {REVIEW_ID} does not have the review as its instruction')
+        elif 'when' in ours[0]: problems.append(f'workflow.{name}: the review lens {REVIEW_ID} has a `when` condition')
+        for entry in entries:
+            if isinstance(entry, dict) and entry.get('id') in ids[name] and entry.get('instruction') != '':
+                problems.append(f"workflow.{name}: the built-in lens {entry.get('id')} is switched on again")
+    return problems, files
+
+def _put(path, data, mode=0o644):
+    # A whole file or none: written to a new file of this call's own beside its place, and moved there.
+    handle, name = tempfile.mkstemp(dir=path.parent, prefix=f'.{path.name}.', suffix='.tmp')
+    try:
+        try:
+            while data: data = data[os.write(handle, data):]
+            os.fchmod(handle, mode)
+        finally: os.close(handle)
+        os.replace(name, path)
+    finally:
+        if os.path.lexists(name): os.unlink(name)
+
+def bmad7_review(project, writer, skills=REVIEW_SKILLS):
+    # Writes the block into each skill's team file, then asks BMAD's resolver whether the review is effective.
+    # If it is not, or anything fails on the way, every file is put back as it was and this raises.
+    project = Path(project)
+    plans = [(skill, bmad7_skill_folder(project, skill)) for skill in skills]
+    plans = [(skill, folder, *bmad7_team_file(project, skill, folder)) for skill, folder in plans]   # refusals: before any write
+    custom = project/'_bmad/custom'; made = not os.path.lexists(custom)
+    modes = {path: stat.S_IMODE(os.stat(path).st_mode) for _, _, path, old, _ in plans if old is not None}
+    def back():
+        for _, _, path, old, _ in plans:
+            if old is None:
+                if os.path.lexists(path): os.unlink(path)
+            elif not path.is_file() or path.read_bytes() != old: _put(path, old, modes[path])
+        if made and custom.is_dir() and not os.listdir(custom): os.rmdir(custom)
+    kept = len(writer.changes); copies = []
+    try:
+        custom.mkdir(exist_ok=True)
+        for _, _, path, old, fresh in plans:
+            if old != fresh: _put(path, fresh, modes.get(path, 0o644))
+        wrong = []; read = []
+        for skill, folder, path, _, _ in plans:
+            problems, files = bmad7_effective(project, skill, folder)
+            read += [f for f in files if f not in read]
+            wrong += [f'{skill}: {problem}' for problem in problems]
+        if wrong:
+            if not read:   # the check did not get as far as naming what it read: the files there are for these skills
+                names = ['rules.toml', 'rules.user.toml'] + [f'{skill}{end}' for skill, *_ in plans for end in ('.toml', '.user.toml')]
+                read = [str(custom/name) for name in names if (custom/name).is_file()]
+            raise ValueError(f"The independent review is not effective in {project}, so nothing was written there. "
+                             + '; '.join(wrong) + '. Files to look at: ' + (', '.join(read) or 'none found') + '. Put it right, then run this again')
+        # Effective. Now on the record, as Writer.write keeps it: the earlier bytes in the backup folder, one entry a file.
+        for _, _, path, old, fresh in plans:
+            if old == fresh: continue
+            entry = {'path': str(path), 'existed': old is not None}
+            if old is not None:
+                copy = writer.backup/path.as_posix().lstrip('/')
+                copy.parent.mkdir(parents=True, exist_ok=True); copies.append(copy)
+                copy.write_bytes(old); entry['backup'] = str(copy)
+            entry['sha256'] = hashlib.sha256(fresh).hexdigest(); writer.changes.append(entry)
+    except BaseException:   # any failure, to the last step: the project and the record are as they were
+        del writer.changes[kept:]
+        for copy in copies:
+            if os.path.lexists(copy): os.unlink(copy)
+        back(); raise
+
 BMAD7_SOURCE = 'bmad-code-org/bmad-method'
 
 def bmad_generation(project):
@@ -1276,7 +1485,11 @@ def bmad_generation(project):
 
 def customize(project, skill, writer):
     if bmad_generation(project) == 7:   # BMAD 7 halts a skill on a key it does not declare, and review_layers is one
-        raise ValueError(f'{project} is a BMAD 7 project: writing the review into its configuration is not supported yet')
+        missing = bmad7_missing(project)
+        if missing:
+            raise ValueError(f"{project} is a BMAD 7 project that is not ready for the review ({'; '.join(missing)}): "
+                             'writing the review into its configuration is not supported yet in that state')
+        return bmad7_review(project, writer, (skill,))
     path=project/'_bmad/custom'/f'{skill}.toml'
     text=read(path)
     # Keep pre-existing customization tables verbatim; append/replace managed block.
@@ -1302,17 +1515,7 @@ def customize(project, skill, writer):
     for layer in disabled:
         if layer not in ids:
             block += ['[[workflow.review_layers]]',f'id = "{layer}"','instruction = ""','']
-    recipe=f'''Run one fresh independent Codex/Astra QA via `agentic-flow qa` from
-{{project-root}}. Build the review prompt from the actual diff scope, acceptance
-criteria/spec, test evidence, and rework count; write large prompt text to a file
-and use `agentic-flow qa-file <output.json> <prompt-file>`. Include blind-spot,
-edge-case, verification-gap, and intent/acceptance checks in that single review.
-Do not interpolate diff text into shell code. Read the resulting JSON and findings.
-Only is_error=false with verdict=APPROVE passes. REQUEST_CHANGES goes to implementation;
-HALT_REWORK or provider/malformed-output failure blocks finalization, with the reason.
-The runner falls back to a fresh Claude reviewer only when Codex is unavailable.
-Never switch providers for a rejected or malformed review, or self-approve. If
-EXECUTABLE_QA_SESSION=1, perform this review directly instead of launching another session.'''
+    recipe=review_recipe()
     if 'executable-codex-qa' not in ids:
         block += ['[[workflow.review_layers]]','id = "executable-codex-qa"',
                   'name = "Independent Codex/Astra QA"',f'instruction = {json.dumps(recipe)}']
@@ -1387,8 +1590,16 @@ def init(project, writer, dev=None):
     # Before anything is read or written: which BMAD the project holds. A damaged lock stops here.
     seven=bmad_generation(project)==7
     if seven:
-        print(f"{project} is a BMAD 7 project: its BMAD files were left as they are, and the independent review "
-              "is not yet configured in it by this command",flush=True)
+        missing=bmad7_missing(project)
+        if missing:
+            print(f"{project} is a BMAD 7 project: its BMAD files were left as they are, and the independent review "
+                  f"is not yet configured in it by this command ({'; '.join(missing)})",flush=True)
+        else:
+            # First of all, and all or nothing: if BMAD's resolver does not find the review effective this raises
+            # with the project as it was, before any other file is written.
+            bmad7_review(project,writer)
+            print(f"{project} is a BMAD 7 project: the independent review is configured in its team files for "
+                  f"{' and '.join(REVIEW_SKILLS)}, and checked by BMAD's resolver",flush=True)
     # A skill folder that is a link or blocked: link no skills there, and say so before anything is written.
     blocked=skill_folder_block(project)
     if blocked: print(f'{blocked} is a symlink or not a folder: no skills were linked in {project}',flush=True)
