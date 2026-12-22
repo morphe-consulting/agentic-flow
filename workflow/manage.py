@@ -1005,6 +1005,233 @@ def skills_own(project, dry_run=False, drop=False, set_aside=False):
     if left: print(f"Left for you: {', '.join(left)}", flush=True)
     return 1 if left else 0
 
+# ---- skills machine (story 0c): the machine-wide BMAD links are retired, and restored, only by this command ----
+MACHINE_FOLDERS = ('.claude/skills', '.agents/skills')   # under the home folder
+MACHINE_STATE = 'machine-skills.json'
+RETIRED = {'bmad': 'retired'}
+
+def afp_config_path():
+    # Where afp keeps this machine's settings. Kept in step with scripts/afp_lib.py config_path() (macOS, Linux).
+    if os.environ.get('AGENTIC_FLOW_CONFIG'): return Path(os.path.expanduser(os.environ['AGENTIC_FLOW_CONFIG']))
+    return Path(os.environ.get('XDG_CONFIG_HOME') or str(HOME/'.config'))/'agentic-flow'/'config.json'
+
+def recorded_projects():
+    # ({name: repository path or None}, None), or (None, why the configuration cannot be read). No file: none recorded.
+    path = afp_config_path()
+    try: data = json.loads(path.read_bytes().decode('utf-8'))
+    except FileNotFoundError: return {}, None
+    except (OSError, ValueError, RecursionError) as error: return None, f'{path} cannot be read ({error})'
+    projects = data.get('projects', {}) if isinstance(data, dict) else None
+    if not isinstance(projects, dict) or not all(isinstance(entry, dict) for entry in projects.values()):
+        return None, f'{path} does not hold the recorded projects in a form this command knows'
+    return {name: (entry.get('repo') if isinstance(entry.get('repo'), str) and entry.get('repo') else None)
+            for name, entry in projects.items()}, None
+
+def machine_state_file(): return state_home()/MACHINE_STATE
+
+def machine_state():
+    # 'retired', 'none', or 'foreign' when something else is at the state file's path.
+    path = machine_state_file()
+    if not os.path.lexists(path): return 'none'
+    if path.is_symlink() or not path.is_file(): return 'foreign'
+    try: return 'retired' if json.loads(path.read_bytes().decode('utf-8')) == RETIRED else 'foreign'
+    except (OSError, ValueError, RecursionError): return 'foreign'
+
+def machine_inventory():
+    # Each machine folder's BMAD entries: {'links': [(name, text)], 'others': [names]}, and why any folder is unusable.
+    out = {'unusable': [], 'folders': {}}; roots = install_roots()
+    for rel in MACHINE_FOLDERS:
+        folder = HOME/rel; links, others = [], []
+        for part in (folder.parent, folder):
+            if part.is_symlink() or (os.path.lexists(part) and not part.is_dir()):
+                out['unusable'].append(f'{part} is a symlink or not a folder')
+        if not any(reason.startswith((str(folder.parent)+' ', str(folder)+' ')) for reason in out['unusable']) and folder.is_dir():
+            try: names = sorted(os.listdir(folder))
+            except OSError as error: names = []; out['unusable'].append(f'{folder} cannot be read ({error.strerror or error})')
+            for name in names:
+                if not name.startswith('bmad-'): continue
+                path = folder/name
+                if path.is_symlink() and _inside(link_target(path), roots): links.append((name, os.readlink(path)))
+                else: others.append(name)
+        out['folders'][rel] = {'links': links, 'others': others}
+    return out
+
+def projects_considered(extra):
+    # Every recorded project, and every path given besides: [{'name', 'path', 'ready', 'reasons'}], or the config error.
+    recorded, error = recorded_projects()
+    if error: return None, error
+    found = []; seen = set()
+    def judge(name, path):
+        entry = {'name': name, 'path': path, 'ready': False, 'reasons': []}
+        if not path: entry['reasons'] = ['recorded without a repository path']
+        elif not Path(path).expanduser().is_dir(): entry['reasons'] = ['its folder is missing']
+        else:
+            report = skills_report(path)
+            if 'refused' in report: entry['reasons'] = [report['refused']]
+            else: entry['reasons'] = list(report['reasons']); entry['ready'] = not report['reasons']
+        return entry
+    for name in sorted(recorded):
+        path = recorded[name]
+        if path: seen.add(os.path.realpath(os.path.expanduser(path)))
+        found.append(judge(name, path))
+    for path in extra:
+        real = os.path.realpath(os.path.expanduser(path))
+        if real in seen: continue
+        seen.add(real); found.append(judge(None, path))
+    return found, None
+
+def machine_differences(path):
+    # For a ready project, by skill name: where its own BMAD copy and the workflow's part ways.
+    classified = classify_skills(path); base = Path(os.path.realpath(Path(path).expanduser())); own = {}
+    for folder in SKILL_FOLDERS:
+        for name in classified[folder]['entries']['real']:
+            if name.startswith('bmad-'): own.setdefault(name, base/folder/name)
+    try: shipped = {n for n in os.listdir(ROOT/'skills') if n.startswith('bmad-') and (ROOT/'skills'/n).is_dir() and not (ROOT/'skills'/n).is_symlink()}
+    except OSError: shipped = set()
+    differs = []
+    for name in sorted(set(own) & shipped):
+        try: same = _tree_signature(own[name]) == _tree_signature(ROOT/'skills'/name)
+        except OSError: same = False
+        if not same: differs.append(name)
+    return {'differs': differs, 'only in the project': sorted(set(own) - shipped), 'only in the workflow': sorted(shipped - set(own))}
+
+def _machine_survey(extra):
+    inventory = machine_inventory(); considered, config_error = projects_considered(extra)
+    return {'inventory': inventory, 'considered': considered or [], 'config_error': config_error, 'state': machine_state()}
+
+def _print_machine(survey, differences=True):
+    for rel in MACHINE_FOLDERS:
+        data = survey['inventory']['folders'].get(rel, {'links': [], 'others': []})
+        print(f"{HOME/rel}: {len(data['links'])} machine link(s)")
+        for name, text in data['links']: print(f"    {name} -> {text}")
+        for name in data['others']: print(f"    {name} (not the installer's, left alone)")
+    for reason in survey['inventory']['unusable']: print(f"  unusable: {reason}")
+    print({'retired': 'Machine state: retired (machine set-up makes no BMAD links)', 'none': 'Machine state: not retired',
+           'foreign': f'Machine state: {machine_state_file()} is not this command\'s file'}[survey['state']])
+    if survey['config_error']: print(f"Recorded projects: {survey['config_error']}")
+    elif not survey['considered']: print('Projects: none recorded, none given')
+    for entry in survey['considered']:
+        label = f"{entry['name']} ({entry['path'] or 'no path'})" if entry['name'] else f"{entry['path']} (not recorded)"
+        print(f"Project {label}: " + ('ready' if entry['ready'] else 'not ready: ' + '; '.join(entry['reasons'])))
+        if entry['ready'] and differences:
+            for title, names in machine_differences(entry['path']).items():
+                if names:
+                    print(f"    {title} ({len(names)}):")
+                    for name in names: print(f"      {name}")
+
+def _folder_in_the_way(path):
+    return path.is_symlink() or (os.path.lexists(path) and not path.is_dir())
+
+def _machine_finish(writer, failed):
+    try:
+        done = writer.finish()
+        if done['changes']: print(f"  {done['changes']} change(s) made and recorded in {done['backup']}")
+    except OSError as error:
+        print(f"  The record could not be written ({error.strerror or error}). The changes made were:")
+        print(json.dumps(writer.changes, indent=2), flush=True)
+        failed = failed or 'record the changes'
+    if failed:
+        print(f"  A step failed ({failed}). What was done stays done; run the command again to finish.", flush=True)
+        return 1
+    return 0
+
+def skills_machine(action, projects=(), excepts=(), dry_run=False):
+    survey = _machine_survey(projects if action != 'restore' else ())
+    state_folder = state_home(); state = survey['state']
+    if action == 'check':
+        _print_machine(survey)
+        ok = not survey['inventory']['unusable'] and not survey['config_error'] and state != 'foreign' and all(e['ready'] for e in survey['considered'])
+        print('result: ' + ('every project considered is ready' if ok else 'not ready to retire'), flush=True)
+        return 0 if ok else 1
+    reasons = list(survey['inventory']['unusable'])
+    if state == 'foreign': reasons.append(f"{machine_state_file()} is not this command's file")
+    # Both names the state folder can have are looked at: a link at either would move where the state is kept.
+    for folder, what in ((ROOT/'backups', 'so the changes could not be recorded there'),
+                         (HOME/'.local/state/agentic-flow', 'so the state could not be kept there'),
+                         (HOME/'.local/state/executable-workflow', 'so the state could not be kept there')):
+        if _folder_in_the_way(folder): reasons.append(f'{folder} is a symlink or not a folder, {what}')
+    if action == 'retire':
+        if survey['config_error']: reasons.append(survey['config_error'])
+        fresh = machine_state_file().with_name(MACHINE_STATE + '.new')   # only this command's own leftover may be replaced
+        if os.path.lexists(fresh):
+            try: ours = not fresh.is_symlink() and fresh.is_file() and fresh.read_bytes() == (json.dumps(RETIRED) + '\n').encode()
+            except OSError: ours = False
+            if not ours: reasons.append(f"{fresh} is not this command's file")
+        wanted = [(text, os.path.realpath(os.path.expanduser(text))) for text in excepts]; used = set(); excepted = []
+        for entry in survey['considered']:
+            real = os.path.realpath(os.path.expanduser(entry['path'])) if entry['path'] else None
+            match = [text for text, path in wanted if text == entry['name'] or (real and path == real)]
+            used.update(match)
+            if match: excepted.append(entry)
+            elif not entry['ready']:
+                reasons.append(f"{entry['name'] or entry['path']} is not ready ({'; '.join(entry['reasons'])}); convert it, or name it with --except")
+        for text, _ in wanted:
+            if text not in used: reasons.append(f'--except {text} matches no project considered')
+        links = [(rel, name, text) for rel in MACHINE_FOLDERS for name, text in survey['inventory']['folders'].get(rel, {'links': []})['links']]
+        if reasons:
+            print(f"skills machine retire refused, and nothing was changed. {len(reasons)} thing(s) to see to:")
+            for reason in reasons: print(f"  {reason}")
+            sys.stdout.flush(); return 3
+        _print_machine(survey, differences=False)
+        for entry in excepted: print(f"Excepted: {entry['name'] or entry['path']} will have no machine-provided BMAD skills")
+        print(f"Plan: remove {len(links)} machine link(s)" + ('' if state == 'retired' else '; mark this machine retired'))
+        for rel, name, text in links: print(f"    {HOME/rel/name} (was {text})")
+        if dry_run:
+            print('  dry run: nothing was written', flush=True); return 0
+        if not links and state == 'retired':
+            print('  nothing to change', flush=True); return 0
+        writer = Writer(); failed = None; step = ('record', 'the changes')
+        try: writer.reserve()
+        except OSError as error:
+            print(f"skills machine retire refused: the changes could not be recorded under {ROOT/'backups'} "
+                  f"({error.strerror or error}); nothing was changed", flush=True)
+            return 3
+        try:
+            for rel, name, _ in links: step = ('remove', str(HOME/rel/name)); writer.remove_link(HOME/rel/name)
+            if state != 'retired':
+                step = ('write', str(machine_state_file()))
+                if not state_folder.exists(): (HOME/'.local/state/agentic-flow').mkdir(parents=True, exist_ok=True)   # as globals does
+                target = machine_state_file(); fresh = target.with_name(target.name + '.new')
+                write_fresh(fresh, json.dumps(RETIRED) + '\n'); os.rename(fresh, target)
+                writer.note({'path': str(target), 'existed': False, 'state': 'retired'})
+        except OSError as error: failed = f"{step[0]} {step[1]}: {error.strerror or error}"
+        code = _machine_finish(writer, failed)
+        if not code: print('Retired: machine set-up will make no BMAD links. Undo with: agentic-flow skills machine restore', flush=True)
+        return code
+    # restore
+    install = install_link()
+    if install.is_symlink():
+        if install.resolve() != ROOT.resolve(): reasons.append(f'{install} does not lead to this checkout: run globals first')
+        through = install
+    elif install.is_dir(): through = ROOT   # a real folder holds the install path: links go straight to this checkout, as globals makes them
+    else: reasons.append(f'{install} is missing: run globals first'); through = ROOT
+    if reasons:
+        print(f"skills machine restore refused, and nothing was changed. {len(reasons)} thing(s) to see to:")
+        for reason in reasons: print(f"  {reason}")
+        sys.stdout.flush(); return 3
+    names = sorted(s.name for s in (ROOT/'skills').iterdir() if s.name.startswith('bmad-') and (s/'SKILL.md').is_file())
+    make = [(rel, name) for rel in MACHINE_FOLDERS for name in names if not os.path.lexists(HOME/rel/name)]
+    kept = [(rel, name) for rel in MACHINE_FOLDERS for name in names if os.path.lexists(HOME/rel/name)]
+    print(f"Plan: create {len(make)} machine link(s)" + ('; remove the retired state' if state == 'retired' else ''))
+    for rel, name in kept:   # every occupied path is named, and none is touched
+        there = (HOME/rel/name).is_symlink() and os.readlink(HOME/rel/name) == str(through/'skills'/name)
+        print(f"    {HOME/rel/name} " + ('is already in place' if there else 'is taken and left as it is'))
+    if not make and state != 'retired':
+        print('  nothing to change', flush=True); return 0
+    writer = Writer(); failed = None; step = ('record', 'the changes')
+    try: writer.reserve()
+    except OSError as error:
+        print(f"skills machine restore refused: the changes could not be recorded under {ROOT/'backups'} "
+              f"({error.strerror or error}); nothing was changed", flush=True)
+        return 3
+    try:
+        for rel, name in make: step = ('create', str(HOME/rel/name)); writer.create_link(HOME/rel/name, str(through/'skills'/name))
+        if state == 'retired':
+            step = ('remove', str(machine_state_file())); os.unlink(machine_state_file())
+            writer.note({'path': str(machine_state_file()), 'existed': True, 'state': 'removed'})
+    except OSError as error: failed = f"{step[0]} {step[1]}: {error.strerror or error}"
+    return _machine_finish(writer, failed)
+
 def merge_hooks(path, command, writer, replace_bmad=False):
     doc = json.loads(read(path) or '{}')
     hooks = doc.setdefault('hooks',{})
@@ -1222,8 +1449,10 @@ def globals_setup(writer):
     for path in [HOME/'.claude/CLAUDE.md',HOME/'.codex/AGENTS.md']: instructions(path,writer)
     # Global skills and hooks go through the install link, so moving the checkout only needs
     # that one link repointed.
+    retired=machine_state()=='retired'   # then BMAD's skills are each project's own: none is linked, none repointed
     for skill in (ROOT/'skills').iterdir():
         if not (skill/'SKILL.md').is_file():continue
+        if retired and skill.name.startswith('bmad-'):continue
         own_link(HOME/'.claude/skills'/skill.name,install/'skills'/skill.name,writer)
         own_link(HOME/'.agents/skills'/skill.name,install/'skills'/skill.name,writer)
     command='python3 '+shlex.quote(str(install/'session_hook.py'))
@@ -1286,7 +1515,14 @@ def main():
     p=skills.add_parser('own',allow_abbrev=False);p.add_argument('project')
     p.add_argument('--dry-run',action='store_true');p.add_argument('--drop-workflow-links',action='store_true')
     p.add_argument('--set-aside-temporaries',action='store_true')
+    machine=skills.add_parser('machine',allow_abbrev=False).add_subparsers(dest='machine_action',required=True)
+    for name in ('check','retire','restore'):
+        p=machine.add_parser(name,allow_abbrev=False)
+        if name!='restore': p.add_argument('--project',action='append',default=[])
+        if name=='retire': p.add_argument('--except',dest='excepts',action='append',default=[]);p.add_argument('--dry-run',action='store_true')
     args=parser.parse_args()
+    if args.command=='skills' and args.action=='machine':
+        return skills_machine(args.machine_action,getattr(args,'project',[]),getattr(args,'excepts',[]),getattr(args,'dry_run',False))
     # `check` is read-only: it returns before any writer exists, so it leaves no backup and prints no change count.
     if args.command=='skills' and args.action=='own':
         return skills_own(args.project,args.dry_run,args.drop_workflow_links,args.set_aside_temporaries)

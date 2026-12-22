@@ -2020,4 +2020,292 @@ class SkillsOwnCopy(SkillsCase):
         self.assertIn('--set-aside-temporaries',usage)
 
 
+# ---- Story 0c: the machine-wide BMAD links are retired, and restored, only by `skills machine` ----
+class SkillsMachine(SkillsCase):
+    C='.claude/skills';A='.agents/skills'
+    difference=SkillsOwn.difference
+    def setUp(self):
+        super().setUp()
+        (m.ROOT/'imported-skills/frontend-design').mkdir(parents=True);(m.ROOT/'imported-skills/frontend-design/SKILL.md').write_text('x')
+        for name in ('session_hook.py',): (m.ROOT/name).write_text('# hook\n')
+        with contextlib.redirect_stdout(io.StringIO()): m.globals_setup(m.Writer())      # the machine as set-up leaves it
+        self.share=m.HOME/'.local/share/agentic-flow'
+        self.state=m.HOME/'.local/state/agentic-flow/machine-skills.json'
+        self.made=_snapshot(m.HOME)
+    def config(self,projects):
+        path=self.base/'xdg/agentic-flow/config.json';path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_text(json.dumps({'projects':projects}) if not isinstance(projects,str) else projects);return path
+    def ready(self,name):
+        P=self.base/name;P.mkdir();self.healthy(P);return P
+    def unready(self,name):
+        P=self.base/name;P.mkdir();self.real(self.C,'bmad-a',P);return P                # real, but unpaired and not committed
+    def links(self,names=('bmad-a','bmad-b')):
+        return {f'{f}/{n}':(('link',str(self.share/'skills'/n)),None) for f in (self.C,self.A) for n in names}
+    RETIRED='{"bmad": "retired"}\n'
+    def retired(self): return {'.local/state/agentic-flow/machine-skills.json':(None,('file',0o644,hashlib.sha256(self.RETIRED.encode()).hexdigest()))}
+    def manifests(self):
+        store=m.ROOT/'backups'
+        return [json.loads((store/n/'manifest.json').read_text()) for n in sorted(os.listdir(store))] if store.is_dir() and not store.is_symlink() else []
+    def claims(self,diff):
+        out=[]
+        for rel,(was,now) in diff.items():
+            if rel.endswith('machine-skills.json'): out.append(('state','retired' if now else 'removed'))
+            elif was and was[0]=='link' and now is None: out.append(('removed',rel,was[1]))
+            elif was is None and now and now[0]=='link': out.append(('created',rel,now[1]))
+            else: out.append(('other',rel,was,now))
+        return sorted(out)
+    def recorded(self,changes):
+        out=[]
+        for c in changes:
+            rel=os.path.relpath(c['path'],m.HOME)
+            if 'state' in c: out.append(('state',c['state']))
+            elif c.get('removed'): out.append(('removed',rel,c['symlink']))
+            else: out.append(('created',rel,c['link']))
+        return sorted(out)
+    def go(self,*argv,expect=None,changes=None,record=True,others=()):
+        # Runs the command with the whole home folder, the given projects, a sentinel outside and the record folder
+        # compared before and after. `changes` is the whole difference expected in the home folder.
+        sentinel=self.base/'elsewhere';sentinel.mkdir(exist_ok=True);(sentinel/'keep').write_text('k')
+        before=_snapshot(m.HOME);rest=[_snapshot(p) for p in (sentinel,*others)];had=len(self.manifests());store=_snapshot(m.ROOT/'backups')
+        out=io.StringIO();err=io.StringIO();code=None
+        with contextlib.redirect_stdout(out),contextlib.redirect_stderr(err),mock.patch.object(sys,'argv',['manage.py','skills','machine',*argv]):
+            try: code=m.main()
+            except SystemExit as stop: code=stop.code
+        self.output=out.getvalue()+err.getvalue();self.diff=self.difference(before,_snapshot(m.HOME))
+        self.assertEqual(self.diff,changes or {},self.output);self.assertEqual(rest,[_snapshot(p) for p in (sentinel,*others)],self.output)
+        new=self.manifests()[had:];self.assertLessEqual(len(new),1)
+        if not self.diff: self.assertEqual((new,self.difference(store,_snapshot(m.ROOT/'backups'))),([],{}),self.output)
+        if record: self.assertEqual(self.recorded([c for one in new for c in one]),self.claims(self.diff),self.output)
+        if expect is not None: self.assertEqual(code,expect,self.output)
+        return code
+
+    def test_set_up_links_every_skill_and_check_lists_the_bmad_ones(self):
+        for folder,extra in ((self.C,[]),(self.A,['frontend-design'])):
+            self.assertEqual(sorted(os.listdir(m.HOME/folder)),sorted(['agentic-flow','bmad-a','bmad-b','executable-workflow',*extra]))
+        self.go('check',expect=0)
+        for say in (f'{m.HOME}/{self.C}: 2 machine link(s)',f"    bmad-a -> {self.share}/skills/bmad-a",'Machine state: not retired','Projects: none recorded, none given'): self.assertIn(say,self.output)
+        self.assertNotIn('agentic-flow ->',self.output);self.assertNotIn('frontend-design',self.output)
+    def test_the_configuration_path_is_afps(self):
+        spec=importlib.util.spec_from_file_location('afp_lib_for_test',SOURCE.parent/'scripts/afp_lib.py');af=importlib.util.module_from_spec(spec);spec.loader.exec_module(af)
+        for env in ({'AGENTIC_FLOW_CONFIG':'~/x/c.json'},{'XDG_CONFIG_HOME':str(self.base/'xdg2')},{}):
+            with mock.patch.dict(os.environ,env):
+                for name in ('AGENTIC_FLOW_CONFIG','XDG_CONFIG_HOME'):
+                    if name not in env: os.environ.pop(name,None)
+                with mock.patch.object(af,'HOME',m.HOME),mock.patch.object(af,'SYSTEM','Linux'): self.assertEqual(m.afp_config_path(),af.config_path(),env)
+    def test_every_recorded_project_is_checked_however_the_command_is_given(self):
+        good=self.ready('good');bad=self.unready('bad');extra=self.ready('extra')
+        self.config({'good':{'repo':str(good)},'bad':{'repo':str(bad)},'norepo':{'space_id':'1'},'gone':{'repo':str(self.base/'gone')}})
+        self.go('check',expect=1,others=(good,bad))
+        for say in (f'Project good ({good}): ready','Project bad','not ready: unpaired','Project norepo (no path): not ready: recorded without a repository path',
+                    'Project gone','its folder is missing','result: not ready to retire'): self.assertIn(say,self.output)
+        for argv in (['retire'],['retire','--project',str(good)],['retire','--project',str(extra)],['retire','--dry-run'],['retire','--except','bad'],
+                     ['retire','--except','bad','--except','norepo']):
+            self.go(*argv,expect=3,others=(good,bad));self.assertIn('nothing was changed',self.output);self.assertIn('gone is not ready (its folder is missing)',self.output)
+        self.assertIn('--except',self.output)
+        self.go('retire','--except','bad','--except','norepo','--except','gone','--except','nobody',expect=3);self.assertIn('--except nobody matches no project considered',self.output)
+        self.go('retire','--except',str(bad),'--except','norepo','--except',str(self.base/'gone'),'--project',str(extra),expect=0,
+                changes=dict(self.links(),**self.retired()),others=(good,bad,extra))                       # by path and by name
+        for say in ('Excepted: bad will have no machine-provided BMAD skills','Excepted: norepo','Excepted: gone',f'Project {extra} (not recorded): ready'): self.assertIn(say,self.output)
+    def test_a_refused_project_is_not_ready(self):
+        P=self.ready('linked');os.rename(P/'.claude',P/'real');os.symlink('real',P/'.claude');self.config({'linked':{'repo':str(P)},'home':{'repo':str(m.HOME)}})
+        self.go('check',expect=1);self.assertIn('Project linked',self.output);self.assertIn('.claude is a symlink',self.output)
+        self.go('retire',expect=3);self.assertIn('linked is not ready',self.output);self.assertIn('home is not ready',self.output)
+    def test_an_unreadable_configuration_never_lets_it_through(self):
+        for content in ('{','[]','{"projects": []}','{"projects": {"a": "b"}}'):
+            self.config(content);self.go('check',expect=1);self.assertIn('Recorded projects:',self.output)
+            self.go('retire',expect=3);self.go('retire','--dry-run',expect=3);self.assertIn('config.json',self.output)
+        self.config('{"other": 1}');self.go('retire',expect=0,changes=dict(self.links(),**self.retired()))   # a file with no projects: none recorded
+    def test_only_the_installers_links_go(self):
+        mine=self.base/'mine';self.skill(mine/'bmad-mine')
+        os.symlink(mine/'bmad-mine',m.HOME/self.C/'bmad-mine')                                    # someone's own link
+        self.skill(m.HOME/self.A/'bmad-real')                                                     # a real folder
+        os.symlink(str(m.ROOT/'skills/../../mine/bmad-mine'),m.HOME/self.C/'bmad-escape')         # looks like the workflow's, leads out of it
+        (m.HOME/self.C/'bmad-file').write_text('f')
+        os.symlink(str(m.HOME/'.local/share/executable-workflow/skills/bmad-a'),m.HOME/self.A/'bmad-old-name')   # through the earlier install name
+        os.symlink(str(self.share/'skills/bmad-b'),m.HOME/self.C/'bmad-b.new')                    # a leftover of an interrupted repoint
+        os.symlink(str(m.ROOT/'skills/bmad-gone'),m.HOME/self.A/'bmad-gone')                      # dangling, into this checkout
+        changes=dict(self.links(),**self.retired())
+        changes[f'{self.A}/bmad-old-name']=(('link',str(m.HOME/'.local/share/executable-workflow/skills/bmad-a')),None)
+        changes[f'{self.C}/bmad-b.new']=(('link',str(self.share/'skills/bmad-b')),None);changes[f'{self.A}/bmad-gone']=(('link',str(m.ROOT/'skills/bmad-gone')),None)
+        self.go('retire','--dry-run',expect=0)
+        for name in ('bmad-mine','bmad-escape','bmad-file','bmad-real'): self.assertIn(f"    {name} (not the installer's, left alone)",self.output)
+        self.go('retire',expect=0,changes=changes,others=(mine,))
+        self.assertEqual(sorted(os.listdir(m.HOME/self.C)),['agentic-flow','bmad-escape','bmad-file','bmad-mine','executable-workflow'])
+        self.assertEqual(sorted(os.listdir(m.HOME/self.A)),['agentic-flow','bmad-real','executable-workflow','frontend-design'])
+    def test_retire_twice_dry_run_and_many_links(self):
+        names=[f'bmad-n{i:02d}' for i in range(12)]
+        for name in names: self.skill(m.ROOT/'skills'/name)
+        with contextlib.redirect_stdout(io.StringIO()): m.globals_setup(m.Writer())
+        every=('bmad-a','bmad-b',*names)
+        self.go('retire','--dry-run',expect=0);plan=self.output
+        self.assertIn('Plan: remove 28 machine link(s); mark this machine retired',plan);self.assertIn('dry run: nothing was written',plan)
+        for name in names: self.assertIn(f"    {m.HOME}/{self.A}/{name} (was {self.share}/skills/{name})\n",plan)
+        self.go('retire',expect=0,changes=dict(self.links(every),**self.retired()))
+        self.assertEqual(self.manifests()[0][-1],{'path':str(self.state),'existed':False,'state':'retired'})
+        self.go('retire',expect=0);self.assertIn('nothing to change',self.output);self.go('check',expect=0);self.assertIn('Machine state: retired',self.output)
+        os.symlink(str(self.share/'skills/bmad-a'),m.HOME/self.C/'bmad-a')                        # one came back by other means
+        self.go('check',expect=0);self.assertIn('1 machine link(s)',self.output);self.assertIn('Machine state: retired',self.output)
+        self.go('retire',expect=0,changes={f'{self.C}/bmad-a':(('link',str(self.share/'skills/bmad-a')),None)})
+    def test_flags_in_full_and_unknown_actions(self):
+        for argv in (['retire','--dry'],['retire','--exc','x'],['check','--proj','x'],['remove'],['restore','--project','x']):
+            self.go(*argv,expect=2)
+    def test_what_makes_the_machine_unusable_is_refused_and_named_together(self):
+        os.rename(m.HOME/'.claude',m.HOME/'claude-real');os.symlink('claude-real',m.HOME/'.claude')
+        (m.ROOT/'backups').write_text('x');self.state.write_text('{"bmad": "something else"}')
+        for action in ('retire','restore'):
+            self.go(action,expect=3)
+            for say in ('3 thing(s) to see to',f"{m.HOME/'.claude'} is a symlink or not a folder",'is not this command\'s file','so the changes could not be recorded there'): self.assertIn(say,self.output)
+        self.go('check',expect=1);self.assertIn('unusable:',self.output);self.assertIn("is not this command's file",self.output)
+        os.remove(m.ROOT/'backups');os.remove(self.state);os.remove(m.HOME/'.claude');os.rename(m.HOME/'claude-real',m.HOME/'.claude')
+        os.rename(m.HOME/'.local/state/agentic-flow',m.HOME/'.local/state/kept');os.symlink('kept',m.HOME/'.local/state/agentic-flow')   # the state folder, redirected
+        self.go('retire',expect=3);self.assertIn('so the state could not be kept there',self.output)
+        os.remove(m.HOME/'.local/state/agentic-flow');os.rename(m.HOME/'.local/state/kept',m.HOME/'.local/state/agentic-flow')
+        real=os.mkdir
+        def denied(path,*a,**kw):
+            if str(path).startswith(str(m.ROOT/'backups')): raise PermissionError(13,'Permission denied',str(path))
+            return real(path,*a,**kw)
+        with mock.patch.object(m.os,'mkdir',denied): self.go('retire',expect=3)
+        self.assertIn('could not be recorded',self.output)
+    def test_anything_else_at_the_state_files_path_is_not_taken_for_a_state(self):
+        for make in (lambda:self.state.mkdir(),lambda:os.symlink(self.base/'gitconfig',self.state),lambda:self.state.write_text('{')):
+            make();self.go('retire',expect=3);self.assertIn("is not this command's file",self.output)
+            self.go('restore',expect=3);self.go('check',expect=1)
+            with contextlib.redirect_stdout(io.StringIO()): m.globals_setup(m.Writer())            # and set-up goes on linking: not retired
+            self.assertTrue((m.HOME/self.C/'bmad-a').is_symlink())
+            os.rmdir(self.state) if self.state.is_dir() and not self.state.is_symlink() else os.remove(self.state)
+    def test_a_file_that_is_not_ours_where_the_state_is_written_is_kept(self):
+        fresh=self.state.with_name('machine-skills.json.new')
+        for make in (lambda:fresh.write_text('someone else wrote this\n'),lambda:os.symlink(self.base/'gitconfig',fresh),lambda:fresh.mkdir()):
+            make();self.go('retire',expect=3);self.go('retire','--dry-run',expect=3);self.assertIn(f"{fresh} is not this command's file",self.output)
+            os.rmdir(fresh) if fresh.is_dir() and not fresh.is_symlink() else os.remove(fresh)
+    def test_a_missing_machine_folder_counts_as_empty(self):
+        shutil.rmtree(m.HOME/'.agents')
+        self.go('check',expect=0);self.assertIn(f'{m.HOME}/{self.A}: 0 machine link(s)',self.output)
+        changes={k:v for k,v in dict(self.links(),**self.retired()).items() if not k.startswith(self.A)}
+        self.go('retire',expect=0,changes=changes)
+    def test_a_failed_removal_and_a_failed_state_write_are_finished_by_a_second_run(self):
+        real=os.unlink
+        def unlink(path,*a,**kw):
+            if str(path).endswith(f'{self.A}/bmad-a'): raise PermissionError(13,'Permission denied',str(path))
+            return real(path,*a,**kw)
+        first={k:v for k,v in self.links().items() if k.startswith(self.C)}
+        with mock.patch.object(m.os,'unlink',unlink): self.go('retire',expect=1,changes=first)
+        self.assertIn(f'A step failed (remove {m.HOME}/{self.A}/bmad-a: Permission denied)',self.output);self.assertEqual(m.machine_state(),'none')
+        real_rename=os.rename
+        def rename(a,b,**kw):
+            if str(b).endswith('machine-skills.json'): raise OSError(28,'No space left on device',str(b))
+            return real_rename(a,b,**kw)
+        second={k:v for k,v in self.links().items() if k.startswith(self.A)}
+        second['.local/state/agentic-flow/machine-skills.json.new']=(None,('file',0o644,hashlib.sha256(self.RETIRED.encode()).hexdigest()))
+        with mock.patch.object(m.os,'rename',rename): self.go('retire',expect=1,changes=second,record=False)
+        self.assertIn('A step failed (write',self.output);self.assertEqual(self.recorded(self.manifests()[-1]),sorted(('removed',k,v[0][1]) for k,v in second.items() if k.startswith(self.A)))
+        third=self.retired();third['.local/state/agentic-flow/machine-skills.json.new']=(second['.local/state/agentic-flow/machine-skills.json.new'][1],None)
+        self.go('retire',expect=0,changes=third,record=False);self.assertEqual(m.machine_state(),'retired')
+        self.assertEqual(self.recorded(self.manifests()[-1]),[('state','retired')])
+    def test_the_record_is_printed_if_it_cannot_be_kept(self):
+        real_open,real_write=os.open,os.write;seen={'n':0}
+        def opened(path,*a,**kw):
+            handle=real_open(path,*a,**kw)
+            if str(path).endswith('manifest.json'): seen['record']=handle
+            return handle
+        def write(handle,data):
+            if handle==seen.get('record'):
+                seen['n']+=1
+                if seen['n']>1: raise OSError(28,'No space left on device')
+            return real_write(handle,data)
+        first={f'{self.C}/bmad-a':self.links()[f'{self.C}/bmad-a']}
+        with mock.patch.object(m.os,'open',opened),mock.patch.object(m.os,'write',write): self.go('retire',expect=1,changes=first,record=False)
+        printed=json.loads(self.output.split('The changes made were:\n')[1].split('\n  A step failed')[0])
+        self.assertEqual(self.recorded(printed),self.claims(first))
+    def test_once_retired_set_up_makes_no_bmad_link_and_changes_nothing_else(self):
+        self.go('retire',expect=0,changes=dict(self.links(),**self.retired()))
+        old=str(self.base/'former/skills/bmad-b');os.symlink(old,m.HOME/self.C/'bmad-b')         # came back, with a target of another day
+        (m.ROOT/'skills/bmad-new').mkdir();(m.ROOT/'skills/bmad-new/SKILL.md').write_text('n');self.skill(m.ROOT/'skills/tool-new')
+        with contextlib.redirect_stdout(io.StringIO()): m.globals_setup(m.Writer())
+        after=_snapshot(m.HOME);diff=self.difference(self.made,after)
+        expected=dict(self.links(),**self.retired());expected[f'{self.C}/bmad-b']=(expected[f'{self.C}/bmad-b'][0],('link',old))
+        for folder in (self.C,self.A): expected[f'{folder}/tool-new']=(None,('link',str(self.share/'skills/tool-new')))    # a skill that is not BMAD's is still linked
+        self.assertEqual(diff,expected)                                                             # hooks, settings, commands, instructions: all as before
+        self.assertEqual(sorted(os.listdir(m.HOME/self.A)),['agentic-flow','executable-workflow','frontend-design','tool-new'])
+        os.remove(self.state)                                                                       # not retired: every skill again, as ever
+        with contextlib.redirect_stdout(io.StringIO()): m.globals_setup(m.Writer())
+        self.assertEqual(sorted(os.listdir(m.HOME/self.A)),['agentic-flow','bmad-a','bmad-b','bmad-new','executable-workflow','frontend-design','tool-new'])
+    def test_restore_puts_the_machine_back_as_set_up_left_it(self):
+        self.go('retire',expect=0,changes=dict(self.links(),**self.retired()))
+        back={k:(None,v[0]) for k,v in self.links().items()};back.update({k:(v[1],None) for k,v in self.retired().items()})
+        self.go('restore',expect=0,changes=back);self.assertEqual(_snapshot(m.HOME),self.made)
+        self.assertEqual(self.manifests()[-1][-1],{'path':str(self.state),'existed':True,'state':'removed'})
+        self.go('restore',expect=0);self.assertIn('nothing to change',self.output)                 # not retired, nothing missing
+        for folder in (self.C,self.A):
+            for name in ('bmad-a','bmad-b'): self.assertIn(f'    {m.HOME}/{folder}/{name} is already in place\n',self.output)   # every occupied path is named
+        os.remove(m.HOME/self.C/'bmad-a');os.remove(m.HOME/self.A/'bmad-b');(m.HOME/self.A/'bmad-b').write_text('mine')
+        self.go('restore',expect=0,changes={f'{self.C}/bmad-a':(None,('link',str(self.share/'skills/bmad-a')))})   # not retired: only what is missing
+        self.assertIn(f'    {m.HOME}/{self.A}/bmad-b is taken and left as it is\n',self.output);self.assertIn(f'    {m.HOME}/{self.A}/bmad-a is already in place\n',self.output)
+    def test_restore_needs_set_up_from_this_checkout(self):
+        self.go('retire',expect=0,changes=dict(self.links(),**self.retired()))
+        other=self.base/'other-checkout';other.mkdir();os.remove(self.share);os.symlink(other,self.share)
+        self.go('restore',expect=3);self.assertIn('does not lead to this checkout: run globals first',self.output)
+        os.remove(self.share);self.go('restore',expect=3);self.assertIn('is missing: run globals first',self.output)
+        self.share.mkdir()                                                                          # a real folder holds the install path
+        back={k:(None,('link',str(m.ROOT/'skills'/Path(k).name))) for k in self.links()};back.update({k:(v[1],None) for k,v in self.retired().items()})
+        self.go('restore',expect=0,changes=back)
+    def test_a_failed_restore_is_finished_by_a_second_run(self):
+        self.go('retire',expect=0,changes=dict(self.links(),**self.retired()));real=os.symlink
+        def symlink(text,path,**kw):
+            if str(path).endswith(f'{self.A}/bmad-a'): raise OSError(28,'No space left on device',str(text),None,str(path))
+            return real(text,path,**kw)
+        first={k:(None,v[0]) for k,v in self.links().items() if k.startswith(self.C)}
+        with mock.patch.object(m.os,'symlink',symlink): self.go('restore',expect=1,changes=first)
+        self.assertEqual(m.machine_state(),'retired')
+        rest={k:(None,v[0]) for k,v in self.links().items() if k.startswith(self.A)};rest.update({k:(v[1],None) for k,v in self.retired().items()})
+        self.go('restore',expect=0,changes=rest);self.assertEqual(_snapshot(m.HOME),self.made)
+    def test_differences_from_the_workflows_copies_are_listed_in_full(self):
+        names=[f'bmad-n{i:02d}' for i in range(12)]
+        for name in names: self.skill(m.ROOT/'skills'/name)
+        P=self.base/'proj';P.mkdir();self.healthy(P,names=('bmad-a','bmad-b','bmad-own',*names),repo=False)
+        (P/self.A/'bmad-a/SKILL.md').write_text('changed\n');(P/self.A/'bmad-b/scripts/run.sh').chmod(0o644)
+        for name in names[:11]: (P/self.A/name/'extra.md').write_text('e')
+        self.skill(m.ROOT/'skills/bmad-shipped');self.git('init','-q',cwd=P);self.commit(P);self.config({'proj':{'repo':str(P)}})
+        self.go('check',expect=0,others=(P,))
+        self.assertIn('    differs (13):',self.output);self.assertIn('    only in the project (1):\n      bmad-own',self.output);self.assertIn('    only in the workflow (1):\n      bmad-shipped',self.output)
+        for name in ('bmad-a','bmad-b',*names[:11]): self.assertIn(f'      {name}\n',self.output)
+        self.assertNotIn(f'      {names[11]}\n',self.output)
+    def test_nothing_but_this_command_retires_or_restores(self):
+        source=(SOURCE.parent/'setup/afp.py').read_text()
+        lines=[line for line in source.splitlines() if 'skills machine' in line or "'machine'" in line or '"machine"' in line]
+        self.assertTrue(lines);self.assertTrue(all(line.strip().startswith('say(') for line in lines),lines)   # afp names it only in its usage text
+        self.go('retire',expect=0,changes=dict(self.links(),**self.retired()))
+        with contextlib.redirect_stdout(io.StringIO()):                                             # what `afp update` and `afp install` run
+            with mock.patch.object(sys,'argv',['manage.py','globals']): m.main()
+        self.assertEqual([n for f in (self.C,self.A) for n in os.listdir(m.HOME/f) if n.startswith('bmad-')],[]);self.assertEqual(m.machine_state(),'retired')
+    def test_both_launchers_from_an_installation_of_their_own(self):
+        iso=self.base/'iso';(iso/'workflow').mkdir(parents=True)
+        shutil.copytree(SOURCE.parent/'setup',iso/'setup',ignore=shutil.ignore_patterns('tests','__pycache__'))
+        shutil.copytree(SOURCE.parent/'scripts',iso/'scripts',ignore=shutil.ignore_patterns('tests','__pycache__','node_modules'))
+        for name in ('manage.py','test_tiers.py'): shutil.copy(SOURCE/name,iso/'workflow'/name)
+        shutil.copytree(m.ROOT/'skills',iso/'workflow/skills');real_backups=_snapshot(SOURCE/'backups')
+        good=self.ready('good');bad=self.unready('bad');self.config({'good':{'repo':str(good)},'bad':{'repo':str(bad)}})
+        env=dict(self.child_env());env.pop('AGENTIC_FLOW_CONFIG',None)
+        os.remove(self.share);os.symlink(iso/'workflow',self.share)                               # this machine was set up from that installation
+        expected=dict(self.links(),**self.retired())
+        for launch in ((str(iso/'workflow/manage.py'),),(str(iso/'setup/afp.py'),'workflow'),(str(iso/'setup/afp.py'),'workflow','--')):
+            def run(*argv):
+                before=_snapshot(m.HOME)
+                done=subprocess.run([sys.executable,*launch,'skills','machine',*argv],capture_output=True,text=True,timeout=120,env=env)
+                self.assertNotIn('Traceback',done.stdout+done.stderr);return done,self.difference(before,_snapshot(m.HOME))
+            done,diff=run('check');self.assertEqual((done.returncode,diff),(1,{}),done.stdout+done.stderr);self.assertIn('Project bad',done.stdout)
+            done,diff=run('retire','--project',str(good));self.assertEqual((done.returncode,diff),(3,{}),done.stdout+done.stderr);self.assertIn('bad is not ready',done.stdout)
+            done,diff=run('retire','--except','bad');self.assertEqual(done.returncode,0,done.stdout+done.stderr);self.assertEqual(diff,expected)
+            done,diff=run('restore');self.assertEqual(done.returncode,0,done.stdout+done.stderr)
+            self.assertEqual(diff,{k:(v[1],v[0]) for k,v in expected.items()})
+        self.assertEqual(_snapshot(SOURCE/'backups'),real_backups);self.assertEqual(len(os.listdir(iso/'workflow/backups')),6)
+    def test_documents_describe_the_command(self):
+        flat=lambda path:' '.join(path.read_text().split())
+        for text in (flat(SOURCE/'README.md'),flat(SOURCE.parent/'README.md')):
+            for word in ('skills machine check','skills machine retire','skills machine restore','--except','every recorded project'): self.assertIn(word,text)
+        self.assertIn('\n148. ',(SOURCE.parent/'DECISIONS-2026-12-16.md').read_text())
+        usage=subprocess.run([sys.executable,str(SOURCE.parent/'setup/afp.py'),'workflow'],capture_output=True,text=True,env=self.child_env()).stdout
+        self.assertIn('skills machine check|retire|restore',usage)
+
+
 if __name__=='__main__':unittest.main()
