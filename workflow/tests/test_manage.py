@@ -448,6 +448,15 @@ import stat
 import sys
 from unittest import mock
 
+def _git_settled(project):
+    # Since git 2.47 a commit may leave maintenance running in the background for a moment (macOS runners
+    # show it). It holds a lock file; a before-and-after comparison must start after it has finished.
+    import time
+    for _ in range(200):
+        locks=[p for p in Path(project).rglob('maintenance.lock')]+[p for p in Path(project).rglob('gc.pid')]
+        if not locks: return
+        time.sleep(0.05)
+
 def _snapshot(top):
     # Names, kinds, modes, link texts and bytes of everything under top, following no link.
     out={}
@@ -537,6 +546,7 @@ class SkillsCase(unittest.TestCase):
                 doc=project/folder/name/'SKILL.md'
                 if os.path.isfile(doc) and not os.path.islink(project/folder/name): tracked=tracked or doc
         if tracked: os.utime(tracked)   # stale stat data: a status-based check would rewrite the index here
+        _git_settled(project)
         before=(_snapshot(project),[_admin(a) for a in admin],os.path.lexists(m.ROOT/'backups'))
         report=m.skills_report(project)
         out=io.StringIO()
