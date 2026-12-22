@@ -76,7 +76,9 @@ The agent fills it from the creator on form submissions.
 - Two requests at the same priority are a tie: assign the client lead named in the bindings
   (the owner if none) to rank them.
 - **Pull:** event-driven, one at a time. When the brief lane empties, or a card is prioritized while
-  it is empty, pull the top card. Highest priority first, then longest waiting.
+  it is empty, pull the top card. Highest priority first, then longest waiting. Only parent and
+  standalone cards are pulled, never a story. A card that carries the bindings' hold tag is skipped
+  until the owner takes the tag off.
 - **A waiting card does not hold the lane.** A card that is assigned to a person is waiting, not being
   worked, and does not hold the brief lane. The agent pulls the next card while it waits. When the
   answer comes, the waiting card is finished first.

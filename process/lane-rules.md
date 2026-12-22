@@ -11,7 +11,7 @@ no agent run. Lane names are the process's own; an adapter maps them to a tool's
 | new request | Card created | Moves it to in review | nobody | in review |
 | in review | Same run | Checks the request is complete. Routes bugs and questions out. Asks the requester for anything missing | Requester, if info is missing | viability check, Development triage (bug), or closed out (answered question) |
 | viability check | Entered | High-level check against the existing product. Tags sensitive areas and rates risk | The owner, only on a concern or High risk | prioritized, or closed out with a reason |
-| prioritized | Entered, or the brief lane emptied | Orders by the form's priority. Flags ties. Pulls the top card when the brief lane is empty | Client lead, only for ties | discovery brief and PRD |
+| prioritized | Entered, or the brief lane emptied | Orders by the form's priority. Flags ties. Pulls the top parent or standalone card that is not on hold when the brief lane is empty | Client lead, only for ties | discovery brief and PRD |
 | discovery brief and PRD | Entered | Writes both, with a code review for dependencies and blockers. Picks the UX level | nobody | UX and mockups, or pending sign off |
 | UX and mockups | Entered | Produces a UX spec or a prototype | The owner, only when a design canvas is needed | pending sign off |
 | pending sign off | Entered, or reminder date reached | Posts the review page to the requester, assigns them, sets the reminder | Requester. The owner too when the request is over the size threshold or High risk | architecture and stories (Tracker, on approve), or back to the brief (changes needed) |
