@@ -874,8 +874,12 @@ def cmd_update(a):
             if subprocess.run(["git", "-C", str(REPO), "checkout", "-B", want, "--track", f"origin/{want}"]).returncode:
                 bad(f"could not move this clone to {want};  git status  shows where it is now"); return 1
             ok(f"this clone now follows {want}")
-        elif git("branch", f"--set-upstream-to=origin/{want}", want).returncode:   # a branch of that name following something else
-            bad(f"could not make this clone's {want} follow origin/{want}; it was left as it is"); return 1
+        else:                                         # already on a branch of that name: it must really be that channel
+            if git("merge-base", "--is-ancestor", "HEAD", f"origin/{want}").returncode:
+                bad(f"this clone's {want} holds commits that are not on origin/{want} (it followed something else); it was left as it is. "
+                    f"To put it on the channel:  git -C {REPO} checkout -B {want} --track origin/{want}"); return 1
+            if git("branch", f"--set-upstream-to=origin/{want}", want).returncode:
+                bad(f"could not make this clone's {want} follow origin/{want}; it was left as it is"); return 1
     r = subprocess.run(["git", "-C", str(REPO), "pull", "--ff-only"])
     up = git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").stdout.strip()
     say("  This clone follows " + {"origin/stable": "stable: releases only", "origin/main": "main: every merge, released or not (afp update --channel stable follows releases)"}.get(up, f"{up or 'no branch on origin'}: neither releases nor main"))

@@ -50,7 +50,9 @@ function remoteHasBranch(repo, name) {
     const slug = repo.replace(/^.*github\.com[/:]/, '').replace(/\.git$/, '');
     const g = spawnSync('gh', ['api', `repos/${slug}/branches/${name}`, '--silent'], { encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'] });
     if (g.status === 0) return true;
-    if (/404|Not Found/i.test(g.stderr || '')) return false;
+    // 404 is also what GitHub says of a repository this account cannot see: only when the repository
+    // itself answers is a missing branch really missing.
+    if (/404|Not Found/i.test(g.stderr || '') && spawnSync('gh', ['api', `repos/${slug}`, '--silent'], { stdio: 'ignore' }).status === 0) return false;
   }
   return null;
 }

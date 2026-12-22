@@ -497,8 +497,32 @@ class ThroughAfp(unittest.TestCase):
         rc, calls, said = go(None, branch="HEAD"); self.assertIn(["checkout", "-B", "main", "--track", "origin/main"], calls)       # at a tag with no channel named: main, as before
         rc, calls, said = go("stable", branch="stable", upstream="origin/main")                                                      # a branch named stable that follows main
         self.assertIn(["branch", "--set-upstream-to=origin/stable", "stable"], calls)
+        rc, calls, said = go("stable", branch="stable", upstream="origin/main", fail="merge-base")                                    # and holds commits the channel does not
+        self.assertEqual(rc, 1); self.assertEqual(changed(calls), []); self.assertIn("holds commits that are not on origin/stable", said)
         rc, calls, said = go(None, branch="stable", upstream="origin/main"); self.assertIn("follows main: every merge", said); self.assertNotIn("releases only", said)
         rc, calls, said = go(None, branch="feature", upstream="origin/feature"); self.assertIn("neither releases nor main", said)
+
+    def test_a_stable_branch_ahead_of_the_release_is_refused_in_a_real_repository(self):
+        import importlib.util, argparse
+        spec = importlib.util.spec_from_file_location("afp_for_real_channel_test", self.AFP); afp = importlib.util.module_from_spec(spec); spec.loader.exec_module(afp)
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp); env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+            def git(cwd, *args):
+                r = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", *args], cwd=cwd, capture_output=True, text=True, env=env)
+                self.assertEqual(r.returncode, 0, r.stderr); return r.stdout.strip()
+            origin = base / "origin"; origin.mkdir(); git(origin, "init", "-q"); (origin / "f").write_text("1"); git(origin, "add", "-A"); git(origin, "commit", "-qm", "release")
+            git(origin, "branch", "stable"); (origin / "f").write_text("2"); git(origin, "commit", "-qam", "unreleased")
+            clone = base / "clone"; git(base, "clone", "-q", str(origin), str(clone)); git(clone, "checkout", "-q", "-b", "stable", "--track", "origin/main")   # named stable, holding main
+            head = git(clone, "rev-parse", "HEAD")
+            with mock.patch.object(afp, "REPO", clone), mock.patch.object(afp, "cmd_install", lambda a: 0), mock.patch.object(afp, "workflow_models", lambda *a, **k: None), \
+                 mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}), contextlib.redirect_stdout(io.StringIO()) as said:
+                rc = afp.cmd_update(argparse.Namespace(cmd="update", channel="stable"))
+                self.assertEqual(rc, 1, said.getvalue()); self.assertNotIn("releases only", said.getvalue())
+                self.assertEqual((git(clone, "rev-parse", "HEAD"), git(clone, "rev-parse", "--abbrev-ref", "@{u}")), (head, "origin/main"))   # left exactly as it was
+                git(clone, "checkout", "-q", "main")
+                rc = afp.cmd_update(argparse.Namespace(cmd="update", channel="stable"))                                                  # from main: moved to the released commit
+                self.assertEqual(rc, 0, said.getvalue()); self.assertEqual(git(clone, "rev-parse", "HEAD"), git(origin, "rev-parse", "stable"))
+                self.assertIn("follows stable: releases only", said.getvalue())
 
 
 if __name__ == "__main__":
