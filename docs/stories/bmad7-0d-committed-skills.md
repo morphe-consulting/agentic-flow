@@ -1,5 +1,8 @@
 # Story 0d: a project carries its BMAD skills as real, committable files
 
+Superseded 2026-12-21 by `bmad7-0d1-skills-check.md` and `bmad7-0d2-skills-own.md`; kept as the record of
+what was groomed.
+
 Revision 2 (2026-12-21), after the first Claude grooming pass and the owner's answers.
 Repository: `morphe-consulting/agentic-flow`. Base: `main` at `5ab3ff7` (Story 0b merged). Replaces 0a.
 Origin: owner, 2026-12-21: BMAD's skills belong to the project; worktrees and clones must have them for

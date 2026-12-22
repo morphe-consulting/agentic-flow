@@ -48,15 +48,24 @@ Each is groomed by two blind passes and approved in scope before any code, then 
 | | Story | Depends on | Expected size |
 | --- | --- | --- | --- |
 | 0a | Replaced by 0d (see below) | | |
-| 0d | A command makes a project's BMAD skills real, committable files (one copy, a relative link in the other folder); `init` then leaves that project's skills alone. `bmad7-0d-committed-skills.md` | 0b | 3 to 5 |
+| 0d1 | A read-only `skills check` says whether a project's skills are real, paired and committed; `init` adds no workflow skill to a project that owns its BMAD skills. `bmad7-0d1-skills-check.md` | 0b | 3 to 5 |
+| 0d2 | `skills own` turns a project's linked skills into real files with relative links, with recovery from an interrupted run. `bmad7-0d2-skills-own.md` | 0d1 | 5 |
 | 0b (merged, PR #3) | The texts say "the project's own skills": the block `init` writes, `POLICY.md`, the workflow's skill, with a fallback to the workflow's or plugin's copy where a project has none | none | 2 |
-| 0c | An explicit command checks every recorded project, lists differing copies, then removes the machine-wide BMAD links this installer made; afterwards the machine set-up no longer creates them; undo restores them | 0b, 0d | 3 |
+| 0c | An explicit command checks every recorded project, lists differing copies, then removes the machine-wide BMAD links this installer made; afterwards the machine set-up no longer creates them; undo restores them | 0b, 0d2 | 3 |
 | A1 | The workflow recognises a BMAD 7 project: detection, no BMAD 6 scaffold, project links, BMAD 6 output frozen by fixtures | 0c | 3 |
 | A2 | The independent review is effective in a BMAD 7 project's saved configuration, across all four layers, and nothing is written unless it is | A1 | 5 to 8; may split again |
 | B | `afp project setup` runs BMAD's installer when the machine asks for it, and stops on any failure | A2 | 3 |
 
 `bmad7-0-project-skills.md`, `bmad7-A-workflow.md` and `bmad7-B-installer.md` in this folder are the
 texts that were groomed; they are superseded by this list and kept as the record of what was reviewed.
+
+## 0d was split (2026-12-21)
+
+Two grooming rounds on the single story `bmad7-0d-committed-skills.md` returned not ready; the second
+round's sizes were 5 (Claude) and 8 (Codex, split required). The owner chose two stories, and decided:
+the check passes only for committed skills; a link inside a project's own skill that points outside it is
+left and reported; installer links that cannot be paired are removed, with a flag required before an
+owning project's workflow BMAD links are dropped.
 
 ## 0a is replaced: projects commit their skills (owner, 2026-12-21)
 
