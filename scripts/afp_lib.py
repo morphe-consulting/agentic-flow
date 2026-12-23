@@ -55,7 +55,7 @@ DEFAULTS = {
     # Model and effort per job (decision 124). The builder's provider is tools.builder_model, the reviewer's
     # tools.reviewer_model; the names here are what that provider's command line takes.
     "models": {"builder": {"model": "opus", "effort": "high"},
-               "reviewer": {"model": "astra", "effort": "high"}},
+               "reviewer": {"model": "sol", "effort": "high"}},
 }
 
 # Models and effort levels each provider's command line accepts (decision 124). The names follow the
@@ -66,7 +66,7 @@ MODEL_CHOICES = {
     "claude": {"models": ["opus", "sonnet", "haiku", "fable"], "efforts": ["low", "medium", "high", "xhigh", "max"],
                "default": {"builder": "opus", "reviewer": "opus"}},
     "codex": {"models": ["astra", "sol", "luna"], "efforts": ["minimal", "low", "medium", "high", "xhigh"],
-              "default": {"builder": "sol", "reviewer": "astra"}},
+              "default": {"builder": "sol", "reviewer": "sol"}},
     "gemini": {"models": ["gemini-3-pro", "gemini-3-flash"], "efforts": [], "default": {"builder": "gemini-3-pro", "reviewer": "gemini-3-pro"}},
 }
 
@@ -81,7 +81,7 @@ def concrete_model(provider, model):
                              capture_output=True, text=True, timeout=20).stdout
         return json.loads(out)["resolved"][model]
     except Exception:
-        return {"astra": "gpt-6-astra", "sol": "gpt-5.6-sol", "luna": "gpt-5.6-luna"}[model]
+        return {"astra": "gpt-6.3-astra", "sol": "gpt-6.2-sol", "luna": "gpt-6-luna"}[model]
 
 
 def effort_args(provider, effort):
