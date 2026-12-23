@@ -2967,7 +2967,7 @@ class AfpProjectSetup(unittest.TestCase):
         self.fresh();self.make7()
         with self.attended(): rc,out=self.setup(yes=False)   # Enter takes the default, yes
         self.assertEqual(rc,0,out);self.assertEqual(self.npx(),[(['npx','-y','bmad-method@latest','update','-d',str(self.repo)],self.repo)])
-        (prompt,)=self.bmad_prompts();self.assertIn('Update BMAD',prompt);self.assertIn('[Y/n]',prompt);self.assertTrue([p for p in self.prompts if "workflow's init" in p])
+        (prompt,)=self.bmad_prompts();self.assertIn('Update BMAD',prompt);self.assertIn('[Y/n]',prompt);self.assertFalse([p for p in self.prompts if "workflow's init" in p]);self.assertTrue(self.ran('init'))   # init is not a question on BMAD 7
     def test_declining_the_update_runs_nothing(self):
         self.setting(version='7.2.1');self.make7();self.node=1
         with self.attended({'Update BMAD':'n'}): rc,out=self.setup(yes=False)
@@ -2975,7 +2975,7 @@ class AfpProjectSetup(unittest.TestCase):
     def test_a_failed_update_is_a_warning_and_set_up_goes_on(self):
         for code in (1,127):
             self.fresh();self.make7();self.update=code;rc,out=self.setup();self.assertEqual(rc,0,out);self.assertTrue(self.npx());self.assertEqual(self.order(),['gen','node','npx','gen','init'])
-            self.assertIn('warn',out);self.assertIn('update failed' if code==1 else 'could not be started',out);self.assertIn('still the BMAD 7 it was',out);self.assertNotIn('BMAD updated',out);self.assertTrue(self.recorded())
+            self.assertIn('warn',out);self.assertIn('update failed' if code==1 else 'could not be started',out);self.assertIn('is still BMAD 7',out);self.assertNotIn('BMAD updated',out);self.assertTrue(self.recorded())
     def test_an_update_that_leaves_no_bmad_7_stops(self):
         for code in (0,1):
             self.fresh();self.make7();self.update=code;self.update_drops_lock=True;rc,out=self.setup();self.stopped(rc,out,installer=True);self.assertIn('no longer a BMAD 7 install',out)
@@ -3064,7 +3064,7 @@ class AfpProjectSetup(unittest.TestCase):
         for text in ('bmad.version','bmad.modules','bmad setup','not recorded','bmad-method@latest','Upgrade to BMAD 7','Node 22','not the skills'): self.assertIn(text,readme)
         self.assertNotIn('when this machine asks for it',readme)
         decisions=(SOURCE.parent/'DECISIONS-2026-12-16.md').read_text()
-        self.assertIn('bmad-generation',(SOURCE/'README.md').read_text());self.assertIn('\n151. ',decisions);self.assertTrue(decisions.rstrip().splitlines()[-1].startswith('156. '))
+        self.assertIn('bmad-generation',(SOURCE/'README.md').read_text());self.assertIn('\n151. ',decisions);self.assertIn('\n156. ',decisions)
         self.assertIn('bmad-method@latest',(SOURCE.parent/'CHANGELOG.md').read_text())
 
     def test_update_install_and_project_setup_run_no_machine_command(self):

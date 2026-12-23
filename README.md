@@ -137,7 +137,8 @@ set-up finds out what the repository has and runs BMAD's own tool there, with No
 - **No BMAD.** It asks "Install BMAD?" (default yes) and runs BMAD's installer, which installs BMAD 7.
   Declining sets the repository up on the workflow's BMAD 6 baseline.
 - **BMAD 7.** It asks "Update BMAD?" (default yes) and runs `npx -y bmad-method@latest update`. A
-  failed update is a warning: the repository is still the BMAD 7 it was, and set-up goes on.
+  failed update is a warning: the repository is still BMAD 7 (possibly with some modules updated and
+  others not), and set-up goes on.
 - **BMAD 6** (a `_bmad` folder, or `bmad` skills in a skills folder). It says so and asks
   "Upgrade to BMAD 7?", default **no**. On yes it runs BMAD's installer, which asks you to confirm
   once more; on no the repository stays on BMAD 6.

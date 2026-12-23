@@ -1123,9 +1123,9 @@ def bmad7_install(repo, cfg, dt, kind, yes):
             return None if node is None else "present"
         rc = bmad_tool(repo, package, ["update", "-d", str(repo)])
         if rc is None:
-            warn("BMAD's update could not be started; this repository is still the BMAD 7 it was. Run  afp project setup  again to retry")
+            warn("BMAD's update could not be started; this repository is still BMAD 7 (a failed update can leave some modules updated and others not: see  git status). Run  afp project setup  again to retry")
         elif rc:
-            warn(f"BMAD's update failed (exit {rc}; what it said is above); this repository is still the BMAD 7 it was. Run  afp project setup  again to retry")
+            warn(f"BMAD's update failed (exit {rc}; what it said is above); this repository is still BMAD 7 (a failed update can leave some modules updated and others not: see  git status). Run  afp project setup  again to retry")
         gen, why = workflow_generation(dt, repo)
         if gen != 7:
             bad(why or "after BMAD's update the repository is no longer a BMAD 7 install (skills-lock.json does not name BMAD's bmad skill): look at  git status  here")
@@ -1211,7 +1211,8 @@ def cmd_project_setup(a, cfg):
             bad(f"set-up stopped; {name} was not recorded")
             return 1
         # An install or upgrade just made is followed by init without a second question: the two belong together.
-        if seven == "installed" or confirm("Run the workflow's init (adds only what is missing; never replaces files)?", True, yes):
+        # On BMAD 7 too: init is what writes and checks the mandatory review, so it is not left to a question.
+        if seven in ("installed", "present") or confirm("Run the workflow's init (adds only what is missing; never replaces files)?", True, yes):
             args = [sys.executable, str(dt / "manage.py"), "init", str(repo)] + (["--dev", a.dev] if a.dev else [])
             rc = subprocess.run(args).returncode
             if rc:
@@ -1230,8 +1231,18 @@ def cmd_project_setup(a, cfg):
     elif tool == "bmad-method":
         if have:
             ok(f"BMAD {have} already installed here")
-        if confirm("Run BMAD's own installer in this repository (npx bmad-method install)?", not have, yes):
-            subprocess.run(["npx", "bmad-method", "install"], cwd=repo, shell=(SYSTEM == "Windows"))
+        try:
+            six = bmad6_here(repo)
+        except OSError:
+            six = True
+        if six and (yes or not terminal()):
+            # The same rule as the workflow's own path (decision 156): BMAD 6 is upgraded only by a person.
+            say("        left as it is: BMAD's installer upgrades a BMAD 6 repository, and that is offered only to a person at a terminal")
+        elif confirm("Run BMAD's own installer in this repository (npx bmad-method install)?", not have and not six, yes):
+            rc = subprocess.run(["npx", "bmad-method", "install"], cwd=repo, shell=(SYSTEM == "Windows")).returncode
+            if rc:
+                bad(f"BMAD's installer ended with exit {rc}; {name} was not recorded")
+                return 1
     else:
         ok(f"{tool}: nothing to set up in the repository")
 
