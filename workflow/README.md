@@ -264,6 +264,42 @@ Things a project's `.test-tiers.json` can use:
 - `test-tier pr --pr N` tests a pull request head made on GitHub and posts its status.
 - The status is posted to whatever GitHub host `origin` points at, including GitHub Enterprise.
 
+## The BMAD canary
+
+BMAD's installer takes each module from the module repository's main branch, so the skills a project gets
+change from day to day, and a change to their review settings can break the mandatory independent review.
+`tests/canary_bmad7.py` finds that out within a day. Every night (`.github/workflows/canary.yml`), and on
+pull requests that change `manage.py` or the canary itself, it runs the real thing in a temporary folder
+with its own `HOME`:
+
+- **fresh**: an empty repository, BMAD's installer (`npx bmad-method@latest install`), BMAD's own setup
+  with its default answers, then `agentic-flow init`.
+- **upgrade**: a repository set up on the BMAD 6 baseline, the same installer over it, `init` (which must
+  say the review is not yet configured and leave `_bmad/custom` alone), BMAD's setup and its BMAD 6
+  clean-up, then `init` again.
+
+Both end the same way: `init` must say the review is checked by BMAD's resolver, with no "NOT COVERED" and
+no "not yet configured", and BMAD's own renderer must put the review's instruction into each skill `init`
+configured. A green run prints the BMAD commit it installed.
+
+Run it locally (needs the network, Node, uv and git; about a minute):
+
+    python3 workflow/tests/canary_bmad7.py --keep
+
+`--keep` leaves the temporary folder and prints its path; `--only fresh|upgrade` runs one scenario;
+`--package <spec>` runs another release of the installer (the default is `bmad-method@latest`).
+
+A red run means the latest BMAD and this version of agentic-flow no longer fit. It is not flaky by design,
+so read the failing step: the output names it, with the command, its exit code and the end of its output.
+
+- The installer or BMAD's setup failed: BMAD changed how it installs, or is broken today. Run the command
+  by hand; if it is BMAD's fault it usually clears within a day, otherwise the canary's steps need the change.
+- `init` refused, or said "NOT COVERED" or "not yet configured": BMAD changed its review settings or added
+  a skill that reviews, and agentic-flow needs a change (`bmad7_shape` and the skill lists beside it in
+  `manage.py`). Until it is released, new BMAD 7 projects are not protected by the mandatory review.
+- The renderer step failed: `init` wrote the review but BMAD no longer puts it in what the agent reads.
+  Treat it as the case above.
+
 ## License
 
 MIT, copyright Morphe Consulting LLC: see [LICENSE](LICENSE). The BMAD Method copies (MIT, BMad Code, LLC) and the Anthropic plugins (Apache 2.0) keep their own licences: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -1,0 +1,36 @@
+# The BMAD canary: installs the latest BMAD Method and sets a repository up with it, end to end.
+# BMAD's installer takes each module from the module repository's main branch, so what a project gets changes
+# from day to day; this says within a day when that breaks agentic-flow. A failed nightly run is the notice:
+# GitHub tells the repository's owner about a failed scheduled workflow. See "The BMAD canary" in workflow/README.md.
+name: bmad canary
+on:
+  schedule:
+    - cron: "43 10 * * *"       # nightly, 04:43 US Central (standard time)
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - workflow/tests/canary_bmad7.py
+      - .github/workflows/canary.yml
+      - workflow/manage.py
+permissions:
+  contents: read
+concurrency:
+  group: canary-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  canary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: astral-sh/setup-uv@v5
+      - name: Python packages the workflow needs
+        run: python -m pip install --quiet tomlkit pyyaml
+      - name: Latest BMAD, set up end to end
+        run: python workflow/tests/canary_bmad7.py

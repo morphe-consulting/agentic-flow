@@ -32,6 +32,7 @@ it; `afp guard install` runs that every 10 minutes. Not installed by anything el
 - Saving settings dropped any nested key named `version`.
 
 **Tests.** The suites run on Linux and macOS for every pull request and nightly.
+A nightly canary (`workflow/tests/canary_bmad7.py`) installs the latest BMAD and sets a repository up end to end, fresh and upgraded from BMAD 6.
 
 ## 2.0.0 (2026-12-21)
 
