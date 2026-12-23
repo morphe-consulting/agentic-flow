@@ -2963,7 +2963,10 @@ class AfpProjectSetup(unittest.TestCase):
         for bmad,package in (({},'bmad-method@latest'),({'version':'7.2.1','modules':['method','tea']},'bmad-method@7.2.1')):
             self.fresh();self.setting(**bmad);self.make7();self.make6()
             rc,out=self.setup();self.assertEqual(rc,0,out);self.assertEqual(self.npx(),[(['npx','-y',package,'update','-d',str(self.repo)],self.repo)])
-            self.assertEqual(self.order(),['gen','node','npx','gen','init']);self.assertTrue(self.recorded());self.assertNotIn('bmad setup',out);self.assertIn('BMAD updated',out)
+            self.assertEqual(self.order(),['gen','node','npx','gen','init']);self.assertTrue(self.recorded());self.assertIn('BMAD updated',out)
+            self.assertIn('review is NOT configured',out);self.assertIn('bmad setup',out)   # BMAD's setup has not run in this repository
+            (self.repo/'_bmad/scripts').mkdir(parents=True,exist_ok=True);(self.repo/'_bmad/scripts/resolve_customization.py').write_text('')
+            rc,out=self.setup();self.assertEqual(rc,0,out);self.assertNotIn('review is NOT configured',out);self.assertNotIn('bmad setup',out)
         self.fresh();self.make7()
         with self.attended(): rc,out=self.setup(yes=False)   # Enter takes the default, yes
         self.assertEqual(rc,0,out);self.assertEqual(self.npx(),[(['npx','-y','bmad-method@latest','update','-d',str(self.repo)],self.repo)])
@@ -3033,7 +3036,7 @@ class AfpProjectSetup(unittest.TestCase):
                 if answers is None: rc,out=self.setup()
                 else:
                     with self.attended(answers): rc,out=self.setup(yes=False)
-                self.assertEqual(rc,0,out);self.assertFalse(self.npx());self.assertTrue(self.ran('node'));self.assertTrue(self.ran('init'));self.assertTrue(self.recorded());self.assertIn('Node.js 22',out);self.assertIn(said,out);self.assertNotIn('bmad setup',out)
+                self.assertEqual(rc,0,out);self.assertFalse(self.npx());self.assertTrue(self.ran('node'));self.assertTrue(self.ran('init'));self.assertTrue(self.recorded());self.assertIn('Node.js 22',out);self.assertIn(said,out);self.assertNotIn('BMAD 7 installed',out)
     # Rule 9: failures stop set-up.
     def test_a_workflow_that_does_not_know_bmad_7_stops_and_names_the_fix(self):
         for bmad in ({},{'version':'7.2.1'}):

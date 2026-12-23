@@ -1291,7 +1291,11 @@ def cmd_project_setup(a, cfg):
     r = run(["git", "-C", str(repo), "status", "--porcelain"])
     if r.stdout.strip():
         say("  The repository now has uncommitted changes from this set-up: review them and open a pull request.")
-    if tool == "agentic-flow" and seven == "installed":
+    # BMAD's own setup creates _bmad/scripts; until it has run, init cannot write or check the review.
+    unready = seven == "present" and not (repo / "_bmad" / "scripts" / "resolve_customization.py").exists()
+    if tool == "agentic-flow" and unready:
+        warn("the mandatory independent review is NOT configured in this repository yet (BMAD's own setup has not been run here)")
+    if tool == "agentic-flow" and (seven == "installed" or unready):
         say("  Next: in an agent session in this repository say  bmad setup , then run  afp project setup  here again:")
         say("        that run configures and checks the mandatory review, which is not in place until then.")
     say(f"  Next: in Orca, tell {name}'s bot to read SETUP.md in {REPO} and carry it out.")
