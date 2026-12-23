@@ -39,8 +39,8 @@ DEFAULTS = {
     "code_host": {"host": "github.com"},
     # The workflow is workflow/ in this clone. "path" is only for a machine that keeps it elsewhere.
     "dev_tooling": {"path": None},
-    # BMAD 7: with a version here (an exact 7.x.y), `afp project setup` runs BMAD's own installer, pinned to it,
-    # in a repository that has no BMAD yet. None keeps the BMAD 6 baseline the workflow ships.
+    # BMAD: `afp project setup` runs BMAD's own install, update or upgrade (decision 156). A version here (an exact
+    # 7.x.y) pins the package; None means BMAD's latest release. The modules are used only by a run nobody attends.
     "bmad": {"version": None, "modules": ["method"]},
     # The machine guard (scripts/guard.py, decision 152): where the runner keeps worktrees, how long a process
     # left behind by an ended session may live, how long a session must be quiet to be reported as idle, and
