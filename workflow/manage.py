@@ -1522,7 +1522,11 @@ def bmad7_unmanaged(project):
                 # Not a shape this version knows. If it still has review settings, that is exactly the skill to name.
                 try: flow = tomllib.loads((path/'customize.toml').read_bytes().decode('utf-8')).get('workflow', {})
                 except (OSError, ValueError): continue
-                if isinstance(flow, dict) and any(key == 'review' or key.startswith('review_') or key.endswith('_lenses') for key in flow):
+                # A build skill's gate: a `review` choice, lens lists, or a table of review levels under another name.
+                # (bmad-review, the general document reviewer, has only review_guidance and its own lenses: not a gate.)
+                tables = lambda value: isinstance(value, list) and bool(value) and all(isinstance(row, dict) for row in value)
+                if isinstance(flow, dict) and any(key == 'review' or key.endswith('_lenses') or (key.startswith('review_') and tables(value))
+                                                  for key, value in flow.items()):
                     found.add(name)
     return sorted(found)
 
