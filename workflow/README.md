@@ -175,8 +175,8 @@ halts a skill on a key it does not declare), and it makes, repoints and mirrors 
 workflow's `bmad-*` skills. Everything else is as for any project, and the settings file's `baseline`
 says BMAD 7.
 
-In a BMAD 7 project that is ready (`bmad-code-review` and at least one building skill, `bmad-build-auto`
-or `bmad-agent-dev`, installed as real files; `_bmad/scripts/resolve_customization.py` and
+In a BMAD 7 project that is ready (`bmad-code-review` and at least one building skill, `bmad-build`,
+`bmad-build-auto` or `bmad-agent-dev`, installed as real files; `_bmad/scripts/resolve_customization.py` and
 `_bmad/config.toml` present, which BMAD's own setup creates; no BMAD 6 manifest left from an upgrade),
 `init` configures the mandatory independent review before it writes anything else, in every one of those
 skills the project has. It adds one block to each skill's team file `_bmad/custom/<skill>.toml`, between
@@ -190,6 +190,7 @@ own `customize.toml` and never assumes it:
   review, so no choice of level at run time goes round it. `workflow.review` is left as it is.
 - **Two lens lists** (`workflow.quick_lenses` and `workflow.thorough_lenses`): the review is added as a
   lens in both and the built-in lenses of each are blanked.
+- A level that names a model, or a `workflow.review_model`, stops the run: the review runs its own reviewer.
 - **Anything else** is a BMAD this version does not know: nothing is written and `init` says to update
   agentic-flow. If another installed BMAD skill has review settings and is not one of the three above,
   `init` prints a `NOT COVERED` line naming it.
@@ -198,13 +199,19 @@ Then it runs BMAD's resolver for each skill and accepts the result only if, in B
 every layer (rules files, team files, personal files, an outer workspace), every active review level
 runs the review and `workflow.review` names an active level (levels), or the review lens is there
 once with its instruction and no `when`, the built-in lenses are off and `workflow.review` is not `none`
-(lenses), and BMAD's check of the files passes. If not, both files are put back exactly as they were, nothing
+(lenses), and BMAD's check of the files passes. If not, every file is put back exactly as it was, nothing
 else is written in the project, and `init` stops with what was wrong and which files to look at. It
 will never edit what a team or a person wrote: a team file with its own entry for one of those lenses,
 lists written inline, content after the block, or a personal or rules file that switches the review
 off each stop the run until the owner of that file changes it. A project that is not ready is left as
 described above and `init` says what is missing and that the review is not yet configured;
-`POLICY.md` requires the review either way. `init` runs the project's own copy of BMAD's resolver, as
+`POLICY.md` requires the review either way.
+
+**What settings cannot enforce.** This makes the review what a BMAD skill runs when it reviews. It does
+not make every path review: someone who starts a skill with an explicit override for that one run
+(`workflow.review=none` on `bmad-build-auto`, or a level of their own) gets what they asked for, and
+`bmad-agent-dev`'s TEST and SIMPLIFY actions can commit without reaching its review step at all. The
+workflow's own gates (the Stop hook, the pull request rules in `POLICY.md`) are what hold in those cases. `init` runs the project's own copy of BMAD's resolver, as
 every BMAD 7 skill does: run it only on a repository you trust. A
 `skills-lock.json` that is a link, is not a regular file, or is not a JSON object stops `init` before
 it writes anything, because the project's BMAD version is then unknown. Without a lock, or with a
@@ -263,6 +270,42 @@ Things a project's `.test-tiers.json` can use:
   in both), for example a changed-packages filter that would select nothing at the base.
 - `test-tier pr --pr N` tests a pull request head made on GitHub and posts its status.
 - The status is posted to whatever GitHub host `origin` points at, including GitHub Enterprise.
+
+## The BMAD canary
+
+BMAD's installer takes each module from the module repository's main branch, so the skills a project gets
+change from day to day, and a change to their review settings can break the mandatory independent review.
+`tests/canary_bmad7.py` finds that out within a day. Every night (`.github/workflows/canary.yml`), and on
+pull requests that change `manage.py` or the canary itself, it runs the real thing in a temporary folder
+with its own `HOME`:
+
+- **fresh**: an empty repository, BMAD's installer (`npx bmad-method@latest install`), BMAD's own setup
+  with its default answers, then `agentic-flow init`.
+- **upgrade**: a repository set up on the BMAD 6 baseline, the same installer over it, `init` (which must
+  say the review is not yet configured and leave `_bmad/custom` alone), BMAD's setup and its BMAD 6
+  clean-up, then `init` again.
+
+Both end the same way: `init` must say the review is checked by BMAD's resolver, with no "NOT COVERED" and
+no "not yet configured", and BMAD's own renderer must put the review's instruction into each skill `init`
+configured. A green run prints the BMAD commit it installed.
+
+Run it locally (needs the network, Node, uv and git; about a minute):
+
+    python3 workflow/tests/canary_bmad7.py --keep
+
+`--keep` leaves the temporary folder and prints its path; `--only fresh|upgrade` runs one scenario;
+`--package <spec>` runs another release of the installer (the default is `bmad-method@latest`).
+
+A red run means the latest BMAD and this version of agentic-flow no longer fit. It is not flaky by design,
+so read the failing step: the output names it, with the command, its exit code and the end of its output.
+
+- The installer or BMAD's setup failed: BMAD changed how it installs, or is broken today. Run the command
+  by hand; if it is BMAD's fault it usually clears within a day, otherwise the canary's steps need the change.
+- `init` refused, or said "NOT COVERED" or "not yet configured": BMAD changed its review settings or added
+  a skill that reviews, and agentic-flow needs a change (`bmad7_shape` and the skill lists beside it in
+  `manage.py`). Until it is released, new BMAD 7 projects are not protected by the mandatory review.
+- The renderer step failed: `init` wrote the review but BMAD no longer puts it in what the agent reads.
+  Treat it as the case above.
 
 ## License
 

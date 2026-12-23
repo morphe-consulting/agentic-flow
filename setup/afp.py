@@ -500,7 +500,25 @@ def write_adapter_stub(category, tool):
     return path
 
 
+def show_banner():
+    """The banner that opens `afp install` (setup/banner.py). It never stops or delays set-up: whatever goes
+    wrong in it (the module, the version, the terminal) is ignored."""
+    try:
+        try:
+            version = json.loads((REPO / "package.json").read_text(encoding="utf-8")).get("version")
+        except Exception:
+            version = None
+        sys.stdout.flush()
+        import banner                                 # setup/ is on the path (see the top of this file)
+        banner.print_banner(version=version if isinstance(version, str) else None)
+        sys.stdout.flush()
+    except Exception:
+        pass
+
+
 def cmd_install(a):
+    if getattr(a, "banner", True):                    # afp update sets it False: the banner opens an install only
+        show_banner()
     existing = af.saved()
     cfg = af.load()
     fresh = existing is None
@@ -889,6 +907,7 @@ def cmd_update(a):
     workflow_models(workflow_home(af.load())[0], refresh=True, quiet=True)   # newest Codex versions, best effort
     a.yes = True; a.answers = None; a.set = None; a.reconfigure = False
     a.install_missing = getattr(a, "install_missing", False)
+    a.banner = False
     return cmd_install(a)
 
 

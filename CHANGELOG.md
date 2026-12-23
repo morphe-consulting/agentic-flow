@@ -12,10 +12,11 @@ before this keep following `main` until someone moves them.
 **BMAD 7.**
 - A project whose `skills-lock.json` names BMAD's own repository is recognised as BMAD 7: set-up adds no
   BMAD 6 skills, scaffold or review customization to it.
-- In a BMAD 7 project the mandatory independent review is written into the two team files under
+- In a BMAD 7 project the mandatory independent review is written into the skills' team files under
   `_bmad/custom` and accepted only when BMAD's own resolver finds it effective.
 - The review is written the way each BMAD skill takes one today (review levels since BMAD 7.3, lens lists
-  before), into `bmad-code-review` and every building skill a project has, `bmad-agent-dev` included.
+  before), into `bmad-code-review` and every building skill a project has (`bmad-build`, `bmad-build-auto`,
+  `bmad-agent-dev`).
 - `afp project setup` lets BMAD install, update and upgrade itself. A repository with no BMAD is offered
   BMAD 7 (`npx -y bmad-method@latest install`; default yes), one with BMAD 7 is updated
   (`bmad-method update`), and one with BMAD 6 is offered the upgrade with no as the default. At a terminal
@@ -31,11 +32,14 @@ before this keep following `main` until someone moves them.
 **The machine guard.** `afp guard` lists what ended agent sessions left running and, with `--apply`, stops
 it; `afp guard install` runs that every 10 minutes. Not installed by anything else.
 
+**The banner.** The installer opens with the Agentic Flow banner; the logo is in the README.
+
 **Fixes.**
 - `afp hours --apply` and other first arguments starting with a dash were refused by the command line.
 - Saving settings dropped any nested key named `version`.
 
 **Tests.** The suites run on Linux and macOS for every pull request and nightly.
+A nightly canary (`workflow/tests/canary_bmad7.py`) installs the latest BMAD and sets a repository up end to end, fresh and upgraded from BMAD 6.
 
 ## 2.0.0 (2026-12-21)
 
