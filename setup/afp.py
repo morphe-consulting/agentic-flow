@@ -183,7 +183,7 @@ def checklist(title, items, yes=False):
         if ans in ("a", "all"):
             state = {k: True for k in state}; continue
         if ans in ("n", "none"):
-            state = {k: False for k in state}; continue
+            return []                                 # none, and done: no second Enter
         for tok in ans.replace(",", " ").split():
             if tok.isdigit() and 1 <= int(tok) <= len(items):
                 k = items[int(tok) - 1][0]; state[k] = not state[k]
@@ -248,7 +248,12 @@ def check_prereqs(cfg, yes=False, install_missing=False, fix=True):
         else:
             missing.append(key)
     v = sys.version_info
-    (ok if v >= (3, 9) else bad)(f"Python {v.major}.{v.minor} (3.9 or later needed)")
+    if v >= (3, 11):
+        ok(f"Python {v.major}.{v.minor}")
+    elif v >= (3, 9):
+        warn(f"Python {v.major}.{v.minor}: enough for this installer, but the development workflow needs 3.11 or later")
+    else:
+        bad(f"Python {v.major}.{v.minor} (3.9 or later needed; 3.11 for the development workflow)")
     if not missing:
         return []
     pm = linux_pm()
@@ -498,6 +503,13 @@ def write_adapter_stub(category, tool):
         f"in `process/` with {tool}. Until it is written, bots on this machine cannot use {tool} for this.\n",
         encoding="utf-8")
     return path
+
+
+def afp_version():
+    try:
+        return "afp " + str(json.loads((REPO / "package.json").read_text(encoding="utf-8"))["version"])
+    except Exception:
+        return "afp (version unknown)"
 
 
 def show_banner():
@@ -785,13 +797,14 @@ def setup_dev_tooling(path, yes, kind="built-in"):
                                                else "could not install tomlkit and pyyaml; install them for this Python")
     else:
         ok("tomlkit and pyyaml present")
-    share = af.HOME / ".local" / "share" / "executable-workflow"
-    if SYSTEM != "Windows" and not share.exists():
+    # The workflow's own set-up (globals, below) keeps the earlier name, executable-workflow, linked as well.
+    share = af.HOME / ".local" / "share" / "agentic-flow"
+    if SYSTEM != "Windows" and not share.exists() and not share.is_symlink():
         share.parent.mkdir(parents=True, exist_ok=True)
         share.symlink_to(path)
         ok(f"linked {share}")
     shim_dir = af.HOME / ".local" / "bin"
-    shim = shim_dir / ("executable-workflow.cmd" if SYSTEM == "Windows" else "executable-workflow")
+    shim = shim_dir / ("agentic-flow.cmd" if SYSTEM == "Windows" else "agentic-flow")
     if not shim.exists():
         shim_dir.mkdir(parents=True, exist_ok=True)
         if SYSTEM == "Windows":
@@ -1430,6 +1443,7 @@ def cmd_uninstall(a):
 
 def main():
     ap = argparse.ArgumentParser(prog="afp", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--version", action="version", version=afp_version())
     sub = ap.add_subparsers(dest="cmd", required=True)
     i = sub.add_parser("install", help="guided set-up (safe to run again)")
     i.add_argument("--yes", "-y", action="store_true", help="take every default, install missing tools, ask nothing")

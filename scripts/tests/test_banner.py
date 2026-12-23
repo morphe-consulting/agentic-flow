@@ -213,5 +213,25 @@ class Installer(unittest.TestCase):
                 self.assertEqual(out.getvalue(), "Agentic Flow\n")
 
 
+class SmallInstallerFixes(unittest.TestCase):
+    def test_version_flag(self):
+        import subprocess, json
+        root = pathlib.Path(__file__).resolve().parents[2]
+        r = subprocess.run([sys.executable, str(root / "setup" / "afp.py"), "--version"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "afp " + json.loads((root / "package.json").read_text())["version"])
+
+    def test_n_in_a_checklist_is_none_and_done(self):
+        import importlib, io, contextlib
+        from unittest import mock
+        root = pathlib.Path(__file__).resolve().parents[2]
+        sys.path.insert(0, str(root / "setup"))
+        afp = importlib.import_module("afp")
+        with mock.patch.object(afp, "INTERACTIVE", True), mock.patch("builtins.input", side_effect=["n"]) as asked, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(afp.checklist("Sign in now?", [("a", "A", True), ("b", "B", False)]), [])
+        self.assertEqual(asked.call_count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

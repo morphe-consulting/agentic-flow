@@ -35,6 +35,8 @@ it; `afp guard install` runs that every 10 minutes. Not installed by anything el
 **The banner.** The installer opens with the Agentic Flow banner; the logo is in the README.
 
 **Fixes.**
+- `afp --version`. In the installer: answering `n` to a checklist is "none, and done"; the Python line says what
+  the workflow needs (3.11); the workflow's link and command are created under the name `agentic-flow`.
 - `afp hours --apply` and other first arguments starting with a dash were refused by the command line.
 - Saving settings dropped any nested key named `version`.
 
