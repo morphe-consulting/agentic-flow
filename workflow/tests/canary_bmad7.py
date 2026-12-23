@@ -22,7 +22,7 @@ import tempfile
 MANAGE = Path(__file__).resolve().parents[1]/'manage.py'
 INSTALL_SECONDS, SECONDS = 600, 300
 REVIEWER = 'bmad-code-review'
-SKILLS = (REVIEWER, 'bmad-build-auto', 'bmad-agent-dev')
+SKILLS = (REVIEWER, 'bmad-build', 'bmad-build-auto', 'bmad-agent-dev')
 SKILL_FOLDERS = ('.agents/skills', '.claude/skills')
 REVIEW_TEXT = 'agentic-flow qa-file'
 GIT = ['git', '-c', 'user.name=canary', '-c', 'user.email=canary@example.invalid', '-c', 'commit.gpgsign=false']
