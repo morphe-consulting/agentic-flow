@@ -253,6 +253,9 @@ You name a tier, not a version, so the newest model is used without changing any
   result. Keep Codex up to date too.
 - **To pin a version,** save a full model name instead:
   `afp config set models.reviewer.model gpt-6-astra`.
+- **Defaults:** Claude builds and reviews on `opus`; Codex builds on `sol` and reviews on `sol` at high
+  effort. `astra` uses the Codex allowance roughly three times as fast, so it is a choice, not the default:
+  `afp config set models.reviewer.model astra`.
 
 `models.builder` and `models.reviewer` each hold a `model` and an `effort`. By default Claude builds
 and review runs in a new Codex session at high effort; a new Claude session reviews only when Codex

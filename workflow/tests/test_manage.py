@@ -80,7 +80,7 @@ class Provisioning(unittest.TestCase):
         m.globals_setup(m.Writer())
         d=tomllib.loads((m.HOME/'.codex/config.toml').read_text())
         self.assertEqual(d['notify'],['keep']);self.assertTrue(d['plugins']['example']['enabled'])
-        self.assertEqual(d['model_reasoning_effort'],'high')
+        self.assertEqual(d['model_reasoning_effort'],'high');self.assertRegex(d['model'],r'^gpt-[0-9.]+-sol$')   # the default tier Codex itself runs on (decision 154)
         self.assertEqual(json.loads((m.HOME/'.claude/settings.json').read_text())['model'],'my-claude')
     def test_global_setup_keeps_the_registry_in_its_own_home(self):
         m.globals_setup(m.Writer())

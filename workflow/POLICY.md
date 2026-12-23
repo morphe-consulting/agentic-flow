@@ -62,7 +62,7 @@ It applies to exploration, research, extraction and implementation lanes. It doe
 not apply to the independent Codex/Astra QA review or to the double-blind
 grooming passes, which stay thorough.
 
-Independent QA prefers a NEW Codex session using the newest astra model at high effort,
+Independent QA prefers a NEW Codex session using the newest sol model at high effort (the owner's default since 2026-12-23; a machine may choose another tier),
 even when Codex wrote the implementation. A role switch in the developer session
 is not an independent review. If Codex is unavailable due to authentication, quota,
 or provider service failure, use a NEW Claude/Opus high-effort review session.
