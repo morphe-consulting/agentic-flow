@@ -1672,7 +1672,7 @@ def init(project, writer, dev=None):
 def codex_model(tier):
     # The newest version of a Codex tier this machine has seen listed (codex-models.cjs); the named
     # version when Node or the saved list is missing.
-    fallback={'astra':'gpt-6-astra','sol':'gpt-5.6-sol','luna':'gpt-5.6-luna'}[tier]
+    fallback={'astra':'gpt-6.3-astra','sol':'gpt-6.2-sol','luna':'gpt-6-luna'}[tier]
     try:
         out=subprocess.run(['node',str(ROOT/'codex-models.cjs'),tier],capture_output=True,text=True,timeout=20).stdout
         value=json.loads(out)['resolved'][tier]
@@ -1710,7 +1710,7 @@ def globals_setup(writer):
     original=tomllib.loads(text)
     fallbacks=list(original.get('project_doc_fallback_filenames',[]))
     if 'CLAUDE.md' not in fallbacks:fallbacks.append('CLAUDE.md')
-    for key,value in [('model',codex_model('astra')),('model_reasoning_effort','high'),
+    for key,value in [('model',codex_model('sol')),('model_reasoning_effort','high'),
                       ('project_doc_fallback_filenames',fallbacks),
                       ('project_doc_max_bytes',max(65536,original.get('project_doc_max_bytes',0)))]:
         text=set_toml(text,'',key,value)

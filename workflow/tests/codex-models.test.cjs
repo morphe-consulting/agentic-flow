@@ -69,6 +69,6 @@ test('the review choice: a tier counts as Codex and is resolved; nothing chosen 
   fs.writeFileSync(config, JSON.stringify({ models: { reviewer: { provider: 'claude', model: 'opus' } } }));
   assert.deepEqual(reviewerChoice('codex', env), {});
   assert.equal(reviewerChoice('claude', env).model, 'opus');
-  assert.equal(reviewerChoice.codexDefault(env), 'gpt-7-astra');
-  assert.equal(reviewerChoice.codexDefault({ CODEX_MODELS_CACHE: path.join(dir, 'none.json') }), m.FALLBACK.astra);
+  assert.equal(reviewerChoice.codexDefault(env), 'gpt-7-sol');   // the default review tier is sol (decision 154)
+  assert.equal(reviewerChoice.codexDefault({ CODEX_MODELS_CACHE: path.join(dir, 'none.json') }), m.FALLBACK.sol);
 });

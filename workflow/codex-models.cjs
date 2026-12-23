@@ -11,7 +11,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const FALLBACK = { astra: 'gpt-6-astra', sol: 'gpt-5.6-sol', luna: 'gpt-5.6-luna' };
+const FALLBACK = { astra: 'gpt-6.3-astra', sol: 'gpt-6.2-sol', luna: 'gpt-6-luna' };
 const isTier = name => typeof name === 'string' && Object.hasOwn(FALLBACK, name);
 
 function version(id, tier) {

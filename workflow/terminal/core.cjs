@@ -234,6 +234,6 @@ function reviewerChoice(provider,env=process.env){
     return {model:provider==='codex'&&model?codexModels.resolveCached(model,env):model,effort:ok(r.effort)};
   }catch{return {};}
 }
-// Codex's review model when nothing is chosen: the newest astra the account lists.
-reviewerChoice.codexDefault=(env=process.env)=>codexModels.resolveCached('astra',env);
+// Codex's review model when nothing is chosen: the newest sol the account lists (decision 154: astra used up the allowance).
+reviewerChoice.codexDefault=(env=process.env)=>codexModels.resolveCached('sol',env);
 module.exports={codexModels,reviewerChoice,reviewSettingsPath,newTask,transition,recordReview,regroom,availability,routeOrder,parseArtifact,canonical,recoveryDigest,hardHalt,recoveryEligible,initializeRecovery,validateRecovery,syncRecovery,recoveryState,reserveRecoveryAttempt,recoveryRoles,recoveryProjection,ownerRecoveryResolved,qaFindings,recoveryFindingEvidence,recoverySources,recoveryAuthority,recoveryFits,RECOVERY_LIMIT,RECOVERY_RESULT_LIMIT};
