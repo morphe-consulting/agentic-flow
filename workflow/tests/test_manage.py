@@ -2794,7 +2794,8 @@ class Bmad7ReviewLevels(SkillsCase):
         shutil.copy(self.F/'bmad-agent-dev.customize.toml',other/'customize.toml')
         plain=P/'.agents/skills/bmad-help';plain.mkdir();(plain/'SKILL.md').write_text('---\nname: bmad-help\n---\n');(plain/'customize.toml').write_text('[workflow]\nicon = "x"\n')
         odd=P/'.agents/skills/bmad-odd';odd.mkdir();(odd/'SKILL.md').write_text('---\nname: bmad-odd\n---\n');(odd/'customize.toml').write_text('[workflow]\nreview = "x"\n[[workflow.review_tiers]]\ncode = "a"\n')
-        self.assertEqual(m.bmad7_unmanaged(P),['bmad-new-builder','bmad-odd']);shutil.rmtree(odd)                       # a shape nobody knows yet is named too
+        doc=P/'.agents/skills/bmad-review';doc.mkdir();(doc/'SKILL.md').write_text('---\nname: bmad-review\n---\n');(doc/'customize.toml').write_text('[workflow]\nreview_guidance = []\n[[workflow.lenses]]\ncode = "adversarial"\n')
+        self.assertEqual(m.bmad7_unmanaged(P),['bmad-new-builder','bmad-odd']);shutil.rmtree(odd);shutil.rmtree(doc)   # the document reviewer is not a gate                       # a shape nobody knows yet is named too
         self.assertEqual(m.bmad7_unmanaged(P),['bmad-new-builder']);said,w=self.init(P)
         self.assertIn('NOT COVERED: bmad-new-builder',said);self.assertIn('afp update',said);self.assertFalse((P/'_bmad/custom/bmad-new-builder.toml').exists())
     def test_bmad_6_files_left_by_an_upgrade_mean_not_ready_until_bmads_setup_has_run(self):
