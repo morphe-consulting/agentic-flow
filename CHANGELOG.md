@@ -12,10 +12,11 @@ before this keep following `main` until someone moves them.
 **BMAD 7.**
 - A project whose `skills-lock.json` names BMAD's own repository is recognised as BMAD 7: set-up adds no
   BMAD 6 skills, scaffold or review customization to it.
-- In a BMAD 7 project the mandatory independent review is written into the two team files under
+- In a BMAD 7 project the mandatory independent review is written into the skills' team files under
   `_bmad/custom` and accepted only when BMAD's own resolver finds it effective.
 - The review is written the way each BMAD skill takes one today (review levels since BMAD 7.3, lens lists
-  before), into `bmad-code-review` and every building skill a project has, `bmad-agent-dev` included.
+  before), into `bmad-code-review` and every building skill a project has (`bmad-build`, `bmad-build-auto`,
+  `bmad-agent-dev`).
 - With `bmad.version` set, `afp project setup` runs BMAD's installer in a repository that has no BMAD. A
   set-up that fails now exits non-zero and records nothing.
 

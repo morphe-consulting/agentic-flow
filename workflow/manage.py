@@ -1257,7 +1257,7 @@ def merge_hooks(path, command, writer, replace_bmad=False):
 REVIEW_SKILLS = ('bmad-build-auto', 'bmad-code-review')
 # BMAD 7's skills that run a review of their own. The review is written into each one a project has. A project
 # needs the reviewer and at least one of the builders: BMAD is retiring bmad-build-auto in favour of bmad-agent-dev.
-REVIEW_BUILDERS = ('bmad-build-auto', 'bmad-agent-dev')
+REVIEW_BUILDERS = ('bmad-build', 'bmad-build-auto', 'bmad-agent-dev')
 REVIEW_REVIEWER = 'bmad-code-review'
 REVIEW_ID = 'executable-codex-qa'
 REVIEW_NAME = 'Independent Codex/Astra QA'
@@ -1345,20 +1345,24 @@ def bmad7_shipped_ids(folder):
     kind, found = bmad7_shape(folder)
     return found if kind == 'lenses' else {name: [] for name in REVIEW_LISTS}
 
+def _toml(text):
+    # A TOML basic string. JSON's escapes are TOML's, except that TOML has no surrogate pairs: keep other scripts as they are.
+    return json.dumps(text, ensure_ascii=False)
+
 def bmad7_block(shape, newline='\n'):
     kind, found = shape
     if kind == 'levels':
         # Every level BMAD ships runs the review, so no choice of level at run time goes round it.
         lines = [B7_START, '# Written by agentic-flow init. The mandatory independent review: every review level runs it.']
         for code in found:
-            lines += [f'[[workflow.{REVIEW_LEVELS}]]', f'code = {json.dumps(code)}', f'description = {json.dumps(REVIEW_NAME)}',
-                      f'prompt = {json.dumps(review_recipe())}', 'model = ""', '']
+            lines += [f'[[workflow.{REVIEW_LEVELS}]]', f'code = {_toml(code)}', f'description = {_toml(REVIEW_NAME)}',
+                      f'prompt = {_toml(review_recipe())}', 'model = ""', '']
         return newline.join(lines[:-1] + [B7_END, ''])
     lines = [B7_START, '# Written by agentic-flow init. The mandatory independent review; the built-in lenses are folded into it.']
     for name in REVIEW_LISTS:
-        for lens in found[name]: lines += [f'[[workflow.{name}]]', f'id = {json.dumps(lens)}', 'instruction = ""', '']
-        lines += [f'[[workflow.{name}]]', f'id = {json.dumps(REVIEW_ID)}', f'name = {json.dumps(REVIEW_NAME)}',
-                  f'instruction = {json.dumps(review_recipe())}', '']
+        for lens in found[name]: lines += [f'[[workflow.{name}]]', f'id = {_toml(lens)}', 'instruction = ""', '']
+        lines += [f'[[workflow.{name}]]', f'id = {_toml(REVIEW_ID)}', f'name = {_toml(REVIEW_NAME)}',
+                  f'instruction = {_toml(review_recipe())}', '']
     return newline.join(lines[:-1] + [B7_END, ''])
 
 def bmad7_team_file(project, skill, folder):
@@ -1442,20 +1446,27 @@ def bmad7_effective(project, skill, folder):
         entries = workflow.get(REVIEW_LEVELS); entries = entries if isinstance(entries, list) else []
         active = []
         for entry in entries:
-            if not isinstance(entry, dict) or not isinstance(entry.get('prompt', ''), str):
-                problems.append(f'workflow.{REVIEW_LEVELS} holds an entry that is not a level'); continue
+            # BMAD's renderer needs every field of a level to be text; anything else halts the skill before a review runs.
+            if not isinstance(entry, dict) or not all(isinstance(value, str) for value in entry.values()):
+                problems.append(f'workflow.{REVIEW_LEVELS} holds an entry that is not a level with text fields only'); continue
             if not entry.get('prompt', '').strip(): continue          # switched off: BMAD never runs it
             active.append(entry.get('code'))
             if entry.get('prompt') != recipe:
                 problems.append(f"workflow.{REVIEW_LEVELS}: the level {entry.get('code')!r} runs something other than the review")
+            elif entry.get('model', '').strip():                       # the review chooses its own reviewer
+                problems.append(f"workflow.{REVIEW_LEVELS}: the level {entry.get('code')!r} names a model ({entry.get('model')!r}); the review runs its own reviewer")
         for code in found:
             if active.count(code) != 1: problems.append(f'workflow.{REVIEW_LEVELS}: the level {code!r} is active {active.count(code)} times, not once')
-        chosen = {'quick': 'medium', 'thorough': 'high'}.get(workflow.get('review'), workflow.get('review'))   # BMAD's own aliases
-        if chosen not in active:
-            problems.append(f"workflow.review is {workflow.get('review')!r}, which is not an active review level ({', '.join(map(str, active)) or 'none'})")
+        if not isinstance(workflow.get('review_model', ''), str) or workflow.get('review_model', '').strip():
+            problems.append(f"workflow.review_model is {workflow.get('review_model')!r}; it must be empty, because the review runs its own reviewer")
+        review = workflow.get('review')
+        # BMAD maps quick and thorough for bmad-code-review only; the other skills want a level's own code.
+        chosen = {'quick': 'medium', 'thorough': 'high'}.get(review, review) if skill == REVIEW_REVIEWER and isinstance(review, str) else review
+        if not isinstance(chosen, str) or chosen not in active:
+            problems.append(f"workflow.review is {review!r}, which is not an active review level ({', '.join(map(str, active)) or 'none'})")
         return problems, files
-    allowed = ('quick', 'thorough', 'auto') if skill == 'bmad-build-auto' else ('quick', 'thorough')
-    if workflow.get('review') not in allowed:
+    allowed = ('quick', 'thorough', 'auto') if skill in REVIEW_BUILDERS else ('quick', 'thorough')
+    if not isinstance(workflow.get('review'), str) or workflow.get('review') not in allowed:
         problems.append(f"workflow.review is {workflow.get('review')!r}; it must be one of {', '.join(allowed)}")
     ids = found
     for name in REVIEW_LISTS:
@@ -1481,6 +1492,17 @@ def _put(path, data, mode=0o644):
     finally:
         if os.path.lexists(name): os.unlink(name)
 
+def bmad7_copies_agree(project, skill):
+    # A skill installed as real files in both skill folders is one skill only if both copies ship the same
+    # settings: the block is written from one of them, and the other must not hold a level or lens it lacks.
+    project = Path(project); seen = []
+    for folder in ('.agents/skills', '.claude/skills'):
+        path = project/folder/skill; shipped = path/'customize.toml'
+        if _is_real_skill(path) and shipped.is_file() and not shipped.is_symlink(): seen.append(shipped)
+    if len(seen) == 2 and seen[0].read_bytes() != seen[1].read_bytes():
+        raise ValueError(f"{skill} is installed twice with different settings ({seen[0]} and {seen[1]}). The review cannot be "
+                         "written for both from one file: reinstall the skill so the two copies match, then run this again")
+
 def bmad7_review_skills(project):
     # The skills of this project the review is written into: every installed one that runs a review of its own.
     return tuple(skill for skill in (*REVIEW_BUILDERS, REVIEW_REVIEWER) if bmad7_skill_folder(project, skill) is not None)
@@ -1496,13 +1518,19 @@ def bmad7_unmanaged(project):
             path = project/folder/name
             if name in known or not name.startswith('bmad') or not _is_real_skill(path) or not (path/'customize.toml').is_file(): continue
             try: bmad7_shape(path); found.add(name)
-            except ValueError: pass
+            except ValueError:
+                # Not a shape this version knows. If it still has review settings, that is exactly the skill to name.
+                try: flow = tomllib.loads((path/'customize.toml').read_bytes().decode('utf-8')).get('workflow', {})
+                except (OSError, ValueError): continue
+                if isinstance(flow, dict) and any(key == 'review' or key.startswith('review_') or key.endswith('_lenses') for key in flow):
+                    found.add(name)
     return sorted(found)
 
 def bmad7_review(project, writer, skills=None):
     # Writes the block into each skill's team file, then asks BMAD's resolver whether the review is effective.
     # If it is not, or anything fails on the way, every file is put back as it was and this raises.
     project = Path(project); skills = bmad7_review_skills(project) if skills is None else skills
+    for skill in skills: bmad7_copies_agree(project, skill)
     plans = [(skill, bmad7_skill_folder(project, skill)) for skill in skills]
     plans = [(skill, folder, *bmad7_team_file(project, skill, folder)) for skill, folder in plans]   # refusals: before any write
     custom = project/'_bmad/custom'; made = not os.path.lexists(custom)
@@ -1672,6 +1700,9 @@ def init(project, writer, dev=None):
     if not project.is_dir(): raise ValueError(f'Project does not exist: {project}')
     # Before anything is read or written: which BMAD the project holds. A damaged lock stops here.
     seven=bmad_generation(project)==7
+    # A hook file that cannot be read stops here too, not after the project's other files have been written.
+    try: json.loads(read(project/'.codex/hooks.json') or '{}')
+    except ValueError as error: raise ValueError(f"{project/'.codex/hooks.json'} is not valid JSON ({error}); nothing was changed") from None
     if seven:
         missing=bmad7_missing(project)
         if missing:

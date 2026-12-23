@@ -12,6 +12,7 @@ Two more are copied unchanged from the same repository at commit 2047f07bc848a1f
 
 - `bmad-code-review.levels.customize.toml`: `skills/method/bmad-code-review/customize.toml`
 - `bmad-agent-dev.customize.toml`: `skills/method/bmad-agent-dev/customize.toml`
+- `bmad-build.customize.toml`: `skills/method/bmad-build/customize.toml`
 
 They are run and read by the tests in `workflow/tests/test_manage.py` and are not part of the workflow.
 
