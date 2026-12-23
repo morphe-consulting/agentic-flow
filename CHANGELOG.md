@@ -25,6 +25,8 @@ before this keep following `main` until someone moves them.
 **The machine guard.** `afp guard` lists what ended agent sessions left running and, with `--apply`, stops
 it; `afp guard install` runs that every 10 minutes. Not installed by anything else.
 
+**The banner.** The installer opens with the Agentic Flow banner; the logo is in the README.
+
 **Fixes.**
 - `afp hours --apply` and other first arguments starting with a dash were refused by the command line.
 - Saving settings dropped any nested key named `version`.
