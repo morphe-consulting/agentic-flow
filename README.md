@@ -129,21 +129,41 @@ folder dangles until it is removed (`skills check` names them; `skills own` remo
 version, proposes a fast-test command for `.agentic/fast-test`, and records the project on this
 machine. It commits nothing: review what it left and open a pull request.
 
-**BMAD 7, when this machine asks for it.** `afp config set bmad.version 7.2.1` (an exact 7.x.y
-release; `afp config set bmad.version null` clears it) makes set-up run BMAD's own installer, pinned to
-that version, in a repository that has no BMAD yet:
-`npx -y bmad-method@<version> install -m <bmad.modules> -t claude-code,codex -y`. `bmad.modules` is a
-list, by default `["method"]`. It needs Node 22 or later. Set-up asks first; declining sets the
-repository up on BMAD 6, which this command does not later move to BMAD 7. A repository that already
-has BMAD 7 is not installed again, and one that has BMAD 6 stays on BMAD 6. The finish takes two
-steps: after the install, say `bmad setup` in an agent session in the repository (BMAD's own setup,
-which asks you questions), then run `afp project setup` there again, which configures and checks the
-mandatory review. Until then the review is not in place.
+**BMAD installs, updates and upgrades itself; set-up drives it.** Before the workflow's `init`,
+set-up finds out what the repository has and runs BMAD's own tool there, with Node 22 or later:
 
-**A set-up that fails stops.** If the setting cannot be used, Node is too old, BMAD's installer fails
-or leaves no BMAD 7 install, the workflow does not know BMAD 7, or the workflow's `init` fails, the
-command exits non-zero and the project is not recorded on this machine. A failed installer may leave
-part of an install: look at `git status` and discard it before running set-up again.
+- **No BMAD.** It asks "Install BMAD?" (default yes) and runs BMAD's installer, which installs BMAD 7.
+  Declining sets the repository up on the workflow's BMAD 6 baseline.
+- **BMAD 7.** It asks "Update BMAD?" (default yes) and runs `npx -y bmad-method@latest update`. A
+  failed update is a warning: the repository is still the BMAD 7 it was, and set-up goes on.
+- **BMAD 6** (a `_bmad` folder, or `bmad` skills in a skills folder). It says so and asks
+  "Upgrade to BMAD 7?", default **no**. On yes it runs BMAD's installer, which asks you to confirm
+  once more; on no the repository stays on BMAD 6.
+
+A run is **attended** when a person is at the terminal (input and output both) and `--yes` was not
+given. Attended, the installer is `npx -y bmad-method@latest install` with the terminal handed to it, so
+you choose modules and tools; BMAD's installer will not ask its questions inside an agent session, so
+use a plain terminal. Not attended, set-up takes each default, installs with fixed answers
+(`install -m <bmad.modules> -t claude-code,codex -y`; `bmad.modules` is a list, by default
+`["method"]`) and never upgrades a BMAD 6 repository.
+
+Set-up follows BMAD's latest release. `afp config set bmad.version 7.2.1` (an exact 7.x.y release)
+pins `bmad-method@7.2.1` instead for install, update and upgrade; `afp config set bmad.version null`
+goes back to the latest. The pin holds BMAD's installer still, not the skills it downloads, which come
+from each module's repository as they are that day. Without Node 22 a machine with a pin stops;
+one without runs none of BMAD's tools, says so and goes on (a repository with no BMAD is then set up
+on the BMAD 6 baseline).
+
+The finish takes two steps: after an install or upgrade, say `bmad setup` in an agent session in the
+repository (BMAD's own setup, which asks you questions and, after an upgrade, shows the BMAD 6
+leftovers and backs `_bmad/` up before changing anything), then run `afp project setup` there again,
+which configures and checks the mandatory review. Until then the review is not in place.
+
+**A set-up that fails stops.** If a setting cannot be used, BMAD's installer fails, is declined at
+its own question or leaves no BMAD 7 install, the workflow does not know BMAD 7, or the workflow's
+`init` fails, the command exits non-zero and the project is not recorded on this machine. A failed
+installer may leave part of an install: look at `git status` and discard it before running set-up
+again.
 
 **2. The bot.** Create the project's bot in the agent runner, then say in its chat:
 

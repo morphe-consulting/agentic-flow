@@ -987,21 +987,30 @@ BMAD_MODULE = re.compile(r"[a-z0-9][a-z0-9-]*")
 BMAD_SKILL_FOLDERS = (".agents/skills", ".claude/skills")
 
 
+def terminal():
+    """A person is at the terminal: stdin and stdout are both terminals. BMAD's installer refuses to
+    ask its questions without either."""
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
 def bmad_setting(cfg):
-    """(version, modules) from this machine's settings, or None when BMAD 7 is not asked for.
-    Raises ValueError for a setting that cannot be used: the version must be an exact 7.x.y string
-    and the modules a non-empty list of plain names, since both go on a command line."""
+    """(version, modules) from this machine's settings; the version is None when none is pinned, which
+    means BMAD's latest release. Raises ValueError for a setting that cannot be used: a version must be
+    an exact 7.x.y string and the modules a non-empty list of plain names, since both go on a command
+    line. The modules are checked with or without a version."""
     b = cfg.get("bmad")
     if b is None:
-        return None
+        b = {}
     if not isinstance(b, dict):
-        raise ValueError("the bmad setting must hold version and modules")
+        raise ValueError("the bmad setting must hold bmad.version and bmad.modules")
     version = b.get("version")
     if version is None or version == "":
-        return None
-    if not isinstance(version, str) or not BMAD7_VERSION.fullmatch(version):
+        version = None
+    elif not isinstance(version, str) or not BMAD7_VERSION.fullmatch(version):
         raise ValueError(f"bmad.version must be an exact BMAD 7 release such as \"7.2.1\" (it is {json.dumps(version)})")
     modules = b.get("modules")
+    if modules is None:
+        modules = ["method"]
     if not isinstance(modules, list) or not modules or len(set(map(str, modules))) != len(modules) \
             or not all(isinstance(m, str) and BMAD_MODULE.fullmatch(m) for m in modules):
         raise ValueError(f"bmad.modules must be a list of module names such as [\"method\"] (it is {json.dumps(modules)})")
@@ -1026,9 +1035,10 @@ def workflow_generation(dt, repo):
 
 
 def bmad6_here(repo):
-    """True when the repository already holds BMAD 6: its manifest, or bmad skills in a skills folder.
+    """True when the repository already holds BMAD 6: a _bmad folder (its manifest included), or bmad
+    skills in a skills folder. Asked only of a repository the workflow does not call BMAD 7.
     Raises OSError when a skills folder is there and cannot be listed: absence is then not established."""
-    if os.path.lexists(repo / "_bmad" / "_config" / "manifest.yaml"):
+    if os.path.lexists(repo / "_bmad"):
         return True
     for folder in BMAD_SKILL_FOLDERS:
         try:
@@ -1040,56 +1050,115 @@ def bmad6_here(repo):
     return False
 
 
-def bmad7_install(repo, cfg, dt, kind, yes):
-    """BMAD 7 for a repository when this machine's settings name a version: BMAD's own installer,
-    pinned, before the workflow's init. Returns "off" (not asked for), "present", "bmad6", "declined",
-    "installed", or None when set-up must stop (the reason has been printed)."""
-    try:
-        setting = bmad_setting(cfg)
-    except ValueError as e:
-        bad(f"{e}; fix it with  afp config set, or clear it with  afp config set bmad.version null")
+def bmad_node(version):
+    """Node 22 or later, which BMAD 7's tools need; looked at only just before one of them would run.
+    True, or False when no tool can run and set-up goes on without (no version is pinned), or None
+    when set-up must stop (a version is pinned)."""
+    if run(["node", "-e", "process.exit(+process.versions.node.split('.')[0] >= 22 ? 0 : 1)"]).returncode == 0:
+        return True
+    if version:
+        bad(f"BMAD {version} needs Node.js 22 or later; update Node (bmad.version pins BMAD {version} on this machine)")
         return None
-    if setting is None:
-        return "off"
-    version, modules = setting
+    warn("BMAD 7 needs Node.js 22 or later, which is not on this machine: none of BMAD's tools were run")
+    return False
+
+
+def bmad_tool(repo, package, args):
+    """Run one of BMAD's own tools in the repository, the terminal handed to it and its output left
+    alone. Its exit code, or None when it could not be started (said)."""
+    cmd = ["npx", "-y", package] + args
+    say("        $ " + " ".join(cmd))
+    try:
+        return subprocess.run(cmd, cwd=repo, shell=(SYSTEM == "Windows")).returncode
+    except OSError as e:
+        say(f"        npx could not be started ({e})")
+        return None
+
+
+def bmad7_install(repo, cfg, dt, kind, yes):
+    """BMAD installs, updates and upgrades itself; set-up finds out what is there and runs BMAD's own
+    tool before the workflow's init (decision 156). Returns "installed" (BMAD 7 installed, or BMAD 6
+    upgraded), "present" (BMAD 7 was there: updated or not), "bmad6" (stays on BMAD 6), "declined"
+    (no BMAD, none installed), or None when set-up must stop (the reason has been printed)."""
+    try:
+        version, modules = bmad_setting(cfg)
+    except ValueError as e:
+        bad(f"{e}; fix it with  afp config set  (afp config set bmad.version null  means BMAD's latest release)")
+        return None
+    package = f"bmad-method@{version or 'latest'}"
+    attended = not yes and terminal()
     gen, why = workflow_generation(dt, repo)
     if gen is None:
-        bad(why or f"the workflow at {dt} does not know BMAD 7: {workflow_fix(kind)}, or clear the setting with  afp config set bmad.version null")
+        bad(why or f"the workflow at {dt} does not know BMAD 7: {workflow_fix(kind)}")
         return None
+
     if gen == 7:
-        ok("BMAD 7 already installed here (skills-lock.json); not installed again")
+        ok("BMAD 7 is installed here (skills-lock.json)")
+        if not confirm(f"Update BMAD with its own updater (npx {package} update)?", True, not attended):
+            say("        BMAD not updated")
+            return "present"
+        node = bmad_node(version)
+        if not node:
+            if node is False:
+                say("        BMAD not updated")
+            return None if node is None else "present"
+        rc = bmad_tool(repo, package, ["update", "-d", str(repo)])
+        if rc is None:
+            warn("BMAD's update could not be started; this repository is still the BMAD 7 it was. Run  afp project setup  again to retry")
+        elif rc:
+            warn(f"BMAD's update failed (exit {rc}; what it said is above); this repository is still the BMAD 7 it was. Run  afp project setup  again to retry")
+        gen, why = workflow_generation(dt, repo)
+        if gen != 7:
+            bad(why or "after BMAD's update the repository is no longer a BMAD 7 install (skills-lock.json does not name BMAD's bmad skill): look at  git status  here")
+            return None
+        if rc == 0:
+            ok(f"BMAD updated ({package})")
         return "present"
+
     try:
         six = bmad6_here(repo)
     except OSError as e:
         bad(f"cannot tell whether this repository already has BMAD skills ({e}); nothing was installed")
         return None
     if six:
-        warn("this repository has BMAD 6: moving it to BMAD 7 is not done by this command, so it stays on BMAD 6")
-        return "bmad6"
-    r = run(["node", "-e", "process.exit(+process.versions.node.split('.')[0] >= 22 ? 0 : 1)"])
-    if r.returncode:
-        bad(f"BMAD {version} needs Node.js 22 or later; update Node, or clear the setting with  afp config set bmad.version null")
-        return None
-    names = ",".join(modules)
-    if not confirm(f"Install BMAD {version} in this repository with BMAD's own installer ({names})? Declining sets it up on BMAD 6, which this command does not later move to BMAD 7", True, yes):
-        warn("BMAD 7 not installed; the workflow's init will use its BMAD 6 baseline")
-        return "declined"
-    cmd = ["npx", "-y", f"bmad-method@{version}", "install", "-m", names, "-t", "claude-code,codex", "-y"]
-    say("        $ " + " ".join(cmd))
-    try:
-        rc = subprocess.run(cmd, cwd=repo, shell=(SYSTEM == "Windows")).returncode
-    except OSError as e:
-        bad(f"BMAD's installer could not be started ({e})")
-        return None
-    if rc:
-        bad(f"BMAD's installer failed (exit {rc}). It may have left part of an install: look at  git status  here and discard it before running this again")
-        return None
+        warn("this repository has BMAD 6")
+        if not attended:
+            say("        left on BMAD 6: the upgrade to BMAD 7 is offered only to a person at a terminal (afp project setup  without --yes)")
+            return "bmad6"
+        if not confirm(f"Upgrade to BMAD 7 with BMAD's own installer (npx {package} install)? It asks you to confirm and to choose modules and tools", False):
+            say("        stays on BMAD 6")
+            return "bmad6"
+        node = bmad_node(version)
+        if not node:
+            if node is False:
+                say("        stays on BMAD 6")
+            return None if node is None else "bmad6"
+        rc = bmad_tool(repo, package, ["install", "-d", str(repo)])
+        if rc != 0:
+            bad("BMAD's installer " + ("could not be started" if rc is None else f"ended with exit {rc}") + ": not upgraded. If you declined at its own question nothing "
+                "was changed; otherwise it may have left part of an install: look at  git status  here before running this again")
+            return None
+    else:
+        if not confirm(f"Install BMAD with its own installer (npx {package} install)? Declining sets this repository up on the workflow's BMAD 6 baseline", True, not attended):
+            warn("BMAD not installed; the workflow's init sets this repository up on its BMAD 6 baseline")
+            return "declined"
+        node = bmad_node(version)
+        if not node:
+            if node is False:
+                warn("BMAD not installed; the workflow's init sets this repository up on its BMAD 6 baseline")
+            return None if node is None else "declined"
+        # Attended, the person chooses modules and tools in BMAD's installer; otherwise fixed answers.
+        answers = [] if attended else ["-m", ",".join(modules), "-t", "claude-code,codex", "-y"]
+        rc = bmad_tool(repo, package, ["install", "-d", str(repo)] + answers)
+        if rc != 0:
+            bad("BMAD's installer " + ("could not be started" if rc is None else f"failed (exit {rc})") + ". It may have left part of an install: look at  "
+                "git status  here and discard it before running this again")
+            return None
     gen, why = workflow_generation(dt, repo)
     if gen != 7:
         bad(why or "BMAD's installer finished, but the repository is not a BMAD 7 install (skills-lock.json does not name BMAD's bmad skill)")
         return None
-    ok(f"BMAD {version} installed; its skills are pinned in skills-lock.json")
+    ok(f"BMAD 7 installed by its own installer ({package}); its skills are recorded in skills-lock.json")
     return "installed"
 
 
@@ -1122,7 +1191,7 @@ def cmd_project_setup(a, cfg):
         if seven is None:
             bad(f"set-up stopped; {name} was not recorded")
             return 1
-        # An install just made is followed by init without a second question: the two belong together.
+        # An install or upgrade just made is followed by init without a second question: the two belong together.
         if seven == "installed" or confirm("Run the workflow's init (adds only what is missing; never replaces files)?", True, yes):
             args = [sys.executable, str(dt / "manage.py"), "init", str(repo)] + (["--dev", a.dev] if a.dev else [])
             rc = subprocess.run(args).returncode
@@ -1134,7 +1203,7 @@ def cmd_project_setup(a, cfg):
         have = bmad_version(repo)
         latest = latest_bmad()
         if seven in ("installed", "present"):
-            say(f"  BMAD: this repository has BMAD 7 from its own installer (pinned in skills-lock.json); latest release {latest or '?'}")
+            say(f"  BMAD: this repository has BMAD 7 from its own installer (recorded in skills-lock.json); latest release {latest or '?'}")
         else:
             say(f"  BMAD: this repository {have or 'none'}, workflow baseline {base or '?'}, latest release {latest or '?'}")
             if latest and base and base.lstrip("v") != latest.lstrip("v"):

@@ -16,8 +16,12 @@ before this keep following `main` until someone moves them.
   `_bmad/custom` and accepted only when BMAD's own resolver finds it effective.
 - The review is written the way each BMAD skill takes one today (review levels since BMAD 7.3, lens lists
   before), into `bmad-code-review` and every building skill a project has, `bmad-agent-dev` included.
-- With `bmad.version` set, `afp project setup` runs BMAD's installer in a repository that has no BMAD. A
-  set-up that fails now exits non-zero and records nothing.
+- `afp project setup` lets BMAD install, update and upgrade itself. A repository with no BMAD is offered
+  BMAD 7 (`npx -y bmad-method@latest install`; default yes), one with BMAD 7 is updated
+  (`bmad-method update`), and one with BMAD 6 is offered the upgrade with no as the default. At a terminal
+  BMAD's installer asks its own questions; with `--yes` or no terminal the answers are fixed and BMAD 6 is
+  never upgraded. `bmad.version` is now an optional pin; unset means the latest release, no longer "off".
+- A set-up that fails now exits non-zero and records nothing.
 
 **Project skills.**
 - `agentic-flow skills check` says whether a project carries and has committed its own skills.
