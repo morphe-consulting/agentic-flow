@@ -177,6 +177,14 @@ everyone), read by the app with the signed-in user's details and checked by the 
   the project's time zone. Outside them the runner's hours gate skips the run before any model is
   started, unless the operator turned the overnight switch on for the project, or a card tagged
   hotfix is open. Replies to comments, error-monitor intake and pipeline failures are not gated.
+- **A run woken by an event checks the gate itself (decision 154).** The runner applies the gate only
+  to scheduled runs, so a gated run that an event started (a tracker webhook waking a phase
+  automation, or the build runner) runs it first:
+  `scripts/precheck-hours.sh "<Project>" --space <workspace id> <space id>`, with the values from its
+  automation's precheck or the bindings. If it does not exit 0, stop there: read and change nothing
+  else, start no worker, write no comment or item, and answer `NO_REPLY`. The backstop picks the card
+  up in business hours. Runs started by a person, by a reply, or by the result of a worker already
+  started are not gated, and neither are the automations listed above as not gated.
 - **Pace (decisions 116, 126).** `scripts/pace.py --json` on the runner machine gives the current pace,
   set from what the accounts actually spent over the last few hours against what they can afford
   before each resets: `level` (pause, hold, slow, normal, fast), `max_new_workers_per_run` for

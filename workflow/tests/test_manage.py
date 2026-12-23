@@ -562,6 +562,7 @@ class SkillsCase(unittest.TestCase):
         # The command as a user runs it, in its own process, with a time limit and the same no-write proof.
         project=Path(project or self.project)
         admin=admin or ([project/'.git'] if os.path.isdir(project/'.git') else [])
+        _git_settled(project)
         before=(_snapshot(project),[_admin(a) for a in admin],_snapshot(SOURCE/'backups'))
         env=self.child_env()
         if pythonpath: env['PYTHONPATH']=str(pythonpath)
