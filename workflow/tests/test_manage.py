@@ -2571,7 +2571,7 @@ class Bmad7Review(SkillsCase):
         for name,spoil in cases.items():
             P=self.seven(name);spoil(P);under={k:v for k,v in _snapshot(P).items() if k.startswith('_bmad')}
             said,w=self.init(P);self.assertIn('is a BMAD 7 project: its BMAD files were left as they are, and the independent review is not yet configured',said)
-            self.assertIn({'no-skill':'the skill bmad-code-review is not installed','no-shipped':'the skill bmad-build-auto is not installed','linked-skill':'the skill bmad-build-auto is not installed',
+            self.assertIn({'no-skill':'the skill bmad-code-review is not installed','no-shipped':'none of the building skills (bmad-build, bmad-build-auto, bmad-agent-dev) is installed','linked-skill':'none of the building skills (bmad-build, bmad-build-auto, bmad-agent-dev) is installed',
                            'no-resolver':"BMAD's resolver is missing",'no-config':"BMAD's configuration is missing"}[name],said)
             self.assertEqual({k:v for k,v in _snapshot(P).items() if k.startswith('_bmad')},under);self.assertTrue((P/'AGENTS.md').is_file())
             said=self.refused(P,'BMAD 7 project','not ready for the review','not supported yet',call=lambda w:m.customize(P,'bmad-build-auto',w))
@@ -2624,7 +2624,7 @@ class Bmad7Review(SkillsCase):
             above=_snapshot(ws/'_bmad');self.refused(P,say,'Files to look at:',str(outer));self.assertEqual(_snapshot(ws/'_bmad'),above,name)
             os.remove(outer);self.init(P);self.effective(P,skill);self.assertEqual(_snapshot(ws/'_bmad'),{k:v for k,v in above.items() if not k.endswith(file)},name)
     def test_a_team_file_that_is_not_in_order_is_refused_before_anything_is_written(self):
-        block=lambda:'\n'+m.bmad7_block({'quick_lenses':['quick'],'thorough_lenses':[]})
+        block=lambda:'\n'+m.bmad7_block(('lenses',{'quick_lenses':['quick'],'thorough_lenses':[]}))
         cases=[('inline list','[workflow]\nquick_lenses = []\n','Write those lists as tables, not inline'),
                ('own review lens','[[workflow.quick_lenses]]\nid = "executable-codex-qa"\ninstruction = ""\n',"has its own entry for the lens 'executable-codex-qa' in workflow.quick_lenses"),
                ('own built-in','[[workflow.thorough_lenses]]\nid = "blind-hunter"\ninstruction = "on again"\n',"has its own entry for the lens 'blind-hunter' in workflow.thorough_lenses"),
@@ -2696,6 +2696,120 @@ class Bmad7Review(SkillsCase):
         self.assertIn('\n150. ',(SOURCE.parent/'DECISIONS-2026-12-16.md').read_text())
         self.assertIn('workflow/tests/fixtures/bmad7',(SOURCE.parent/'THIRD_PARTY_NOTICES.md').read_text());self.assertIn('466d3822ba28eeff215d08a52500b2aa4df06cf3',(self.F/'NOTICE.md').read_text())
 
+
+
+
+class Bmad7ReviewLevels(SkillsCase):
+    # BMAD 7.3 changed how bmad-code-review takes a review: levels with a prompt each, in place of two lists of
+    # lenses. The fixture is that skill's own customize.toml at bmad-code-org/BMAD-METHOD 2047f07bc848a1f92fa28790237092cf3d260427
+    # (MIT; fixtures/bmad7/NOTICE.md); bmad-build-auto still ships the two lists. BMAD's real resolver is run.
+    F=Bmad7Review.F;LOCK7=Bmad7Review.LOCK7;SKILLS=Bmad7Review.SKILLS;CODES=['low','medium','high']
+    team=Bmad7Review.team;init=Bmad7Review.init;resolved=Bmad7Review.resolved;refused=Bmad7Review.refused
+    def seven(self,name='seven'):
+        P=Bmad7Review.seven(self,name);shutil.copy(self.F/'bmad-code-review.levels.customize.toml',P/'.agents/skills/bmad-code-review/customize.toml');return P
+    def levels(self,P):
+        return self.resolved(P,'bmad-code-review')['review_levels']
+    def test_every_shipped_level_runs_the_review_and_bmads_check_passes(self):
+        P=self.seven();said,w=self.init(P);self.assertIn('checked by BMAD\'s resolver',said)
+        self.assertEqual([(l['code'],l['prompt']==m.review_recipe(),l['model']) for l in self.levels(P)],[(c,True,'') for c in self.CODES])
+        flow=self.resolved(P,'bmad-code-review');self.assertEqual(flow['review'],'medium')                 # BMAD's own default, untouched: it names a level that runs the review
+        done=subprocess.run([sys.executable,str(P/'_bmad/scripts/resolve_customization.py'),'--skill',str(P/'.agents/skills/bmad-code-review'),'--project-root',str(P),'--check'],capture_output=True,text=True,cwd=P)
+        self.assertEqual((done.returncode,json.loads(done.stdout)['ok']),(0,True),done.stdout)
+        text=(P/'_bmad/custom/bmad-code-review.toml').read_text();self.assertEqual(text.count('[[workflow.review_levels]]'),3);self.assertNotIn('lenses',text)
+        Bmad7Review.BUILTIN and self.assertIn('[[workflow.quick_lenses]]',(P/'_bmad/custom/bmad-build-auto.toml').read_text())   # the other skill keeps its own shape
+        before=_snapshot(P);said,w=self.init(P);self.assertEqual(_snapshot(P),before);self.assertEqual([c for c in w.changes if '_bmad' in str(c)],[])   # a second run changes nothing
+    def test_the_shape_is_read_from_the_skill_and_an_unknown_one_writes_nothing(self):
+        P=self.seven();f=P/'.agents/skills/bmad-code-review'
+        self.assertEqual(m.bmad7_shape(f),('levels',self.CODES));self.assertEqual(m.bmad7_shape(P/'.agents/skills/bmad-build-auto')[0],'lenses')
+        shipped=f/'customize.toml';text=shipped.read_text()
+        for name,changed,say in (('renamed',text.replace('review_levels','review_tiers'),'not ones this version of agentic-flow knows'),
+                                 ('no code',text.replace('code = "low"','name = "low"'),'not a list of levels with a code and a prompt each'),
+                                 ('same code twice',text.replace('code = "high"','code = "low"'),'not a list of levels'),
+                                 ('no prompt',text.replace('prompt = "Read `{skill-root}/references/review-medium.md` fully and follow it."','steps = 3'),'not a list of levels'),
+                                 ('not toml','[workflow\n','cannot be read')):
+            shipped.write_text(changed);said=self.refused(P,say);self.assertIn('bmad-code-review',said,name)
+            self.assertFalse((P/'_bmad/custom').exists(),name)                                             # nor the other skill's file: both or neither
+        shipped.write_text(text.replace('review_levels','review_tiers'));self.assertIn('review settings found:',self.refused(P,'afp update'))
+    def test_what_would_go_round_the_review_stops_the_run(self):
+        level=lambda code,prompt:f'[[workflow.review_levels]]\ncode = "{code}"\nprompt = "{prompt}"\n'
+        cases=[('team restates a shipped level','bmad-code-review.toml',level('medium','just skim it'),"its own entry for the review level 'medium'"),
+               ('team adds a level of its own','bmad-code-review.toml',level('xhigh','skim harder'),"the level 'xhigh' runs something other than the review"),
+               ('personal file switches a level back','bmad-code-review.user.toml',level('high','my own way'),"the level 'high' runs something other than the review"),
+               ('personal file switches every level off','bmad-code-review.user.toml',''.join(level(c,'') for c in self.CODES),"is active 0 times"),
+               ('review names a level that is off','bmad-code-review.user.toml','[workflow]\nreview = "none"\n',"workflow.review is 'none', which is not an active review level"),
+               ('a rule for every skill','rules.toml','[[rules]]\nmatch = "bmad-*"\n[rules.workflow]\nreview = "off"\n',"workflow.review is 'off'"),
+               ('a reviewer model for every level','bmad-code-review.user.toml','[workflow]\nreview_model = "sonnet"\n',"workflow.review_model is 'sonnet'; it must be empty"),
+               ('a model on one level, with the review as its prompt','bmad-code-review.user.toml','[[workflow.review_levels]]\ncode = "high"\nmodel = "haiku"\nprompt = '+json.dumps(m.review_recipe())+'\n',"the level 'high' names a model ('haiku')"),
+               ('a field that is not text','bmad-code-review.user.toml','[[workflow.review_levels]]\ncode = "high"\nmodel = 123\nprompt = '+json.dumps(m.review_recipe())+'\n',"not a level with text fields only"),
+               ('review is not a word','bmad-code-review.user.toml','[workflow]\nreview = ["medium"]\n',"workflow.review is ['medium']")]
+        for index,(name,file,text,say) in enumerate(cases):
+            P=self.seven(f's{index}');(P/'_bmad/custom').mkdir();(P/'_bmad/custom'/file).write_text(text)
+            said=self.refused(P,say);self.assertIn('bmad-code-review',said,name)
+            self.assertEqual(sorted(x.name for x in (P/'_bmad/custom').iterdir()),[file],name)             # nothing of ours was left behind, for either skill
+    def test_what_does_not_go_round_it_is_left_alone(self):
+        P=self.seven();team='[workflow]\nfixes = "handoff"\nreview = "thorough"\nextra_review_lenses = ["no TODO comments"]\n\n[[workflow.high_lenses]]\nid = "ours"\ninstruction = "also this"\n'
+        self.team(P,'bmad-code-review',team);self.team(P,'bmad-code-review','[workflow]\ninteractive = false\n',end='.user.toml');self.init(P)
+        flow=self.resolved(P,'bmad-code-review');self.assertEqual((flow['fixes'],flow['review'],flow['interactive'],flow['extra_review_lenses']),('handoff','thorough',False,['no TODO comments']))
+        self.assertTrue(all(l['prompt']==m.review_recipe() for l in flow['review_levels']));self.assertTrue((P/'_bmad/custom/bmad-code-review.toml').read_text().startswith(team))
+    def test_a_project_moves_from_the_old_shape_to_the_new_one(self):
+        P=Bmad7Review.seven(self);self.init(P);old=(P/'_bmad/custom/bmad-code-review.toml').read_text();self.assertIn('[[workflow.quick_lenses]]',old)
+        shutil.copy(self.F/'bmad-code-review.levels.customize.toml',P/'.agents/skills/bmad-code-review/customize.toml')   # BMAD updated the skill
+        said,w=self.init(P);new=(P/'_bmad/custom/bmad-code-review.toml').read_text()
+        self.assertNotIn('lenses',new);self.assertEqual(new.count('[[workflow.review_levels]]'),3);self.assertEqual(new.count(m.B7_START),1)
+        self.assertTrue(all(l['prompt']==m.review_recipe() for l in self.levels(P)))
+    def agent_dev(self,P):
+        d=P/'.agents/skills/bmad-agent-dev';d.mkdir();(d/'SKILL.md').write_text('---\nname: bmad-agent-dev\n---\n');shutil.copy(self.F/'bmad-agent-dev.customize.toml',d/'customize.toml');return d
+    def test_the_new_builder_gets_the_review_too_and_its_skip_level_runs_it(self):
+        P=self.seven();d=self.agent_dev(P);said,w=self.init(P);self.assertIn('bmad-build-auto and bmad-agent-dev and bmad-code-review',said)
+        levels=self.resolved(P,'bmad-agent-dev')['review_levels']
+        self.assertEqual([(l['code'],l['prompt']==m.review_recipe()) for l in levels],[(c,True) for c in ('none','low','medium','high')])   # "none" skipped the review as shipped
+        self.assertNotIn('NOT COVERED',said)
+        (P/'_bmad/custom/bmad-agent-dev.user.toml').write_text('[workflow]\nreview = "quick"\n')                       # an alias only bmad-code-review has
+        self.assertIn("bmad-agent-dev: workflow.review is 'quick', which is not an active review level",self.refused(P));os.remove(P/'_bmad/custom/bmad-agent-dev.user.toml')
+        (P/'_bmad/custom/bmad-code-review.user.toml').write_text('[workflow]\nreview = "quick"\n');self.init(P);os.remove(P/'_bmad/custom/bmad-code-review.user.toml')
+        shutil.rmtree(P/'.agents/skills/bmad-build-auto');self.assertEqual(m.bmad7_missing(P),[])                      # the retiring builder gone: still ready
+        said,w=self.init(P);self.assertIn('bmad-agent-dev and bmad-code-review',said);self.assertNotIn('bmad-build-auto',said)
+        (P/'_bmad/custom/bmad-agent-dev.user.toml').write_text('[[workflow.review_levels]]\ncode = "none"\nprompt = "Skip review"\n')
+        self.assertIn("bmad-agent-dev: workflow.review_levels: the level 'none' runs something other than the review",self.refused(P))
+    def test_a_broken_hook_file_stops_init_before_anything_is_written(self):
+        P=self.seven();(P/'.codex').mkdir(exist_ok=True);(P/'.codex/hooks.json').write_text('{not json')
+        self.assertIn('nothing was changed',self.refused(P,'is not valid JSON'))
+    def test_bmad_build_is_a_builder_too(self):
+        P=self.seven();d=P/'.agents/skills/bmad-build';d.mkdir();(d/'SKILL.md').write_text('---\nname: bmad-build\n---\n');shutil.copy(self.F/'bmad-build.customize.toml',d/'customize.toml')
+        said,w=self.init(P);self.assertIn('bmad-build and bmad-build-auto and bmad-code-review',said);self.assertNotIn('NOT COVERED',said)
+        flow=self.resolved(P,'bmad-build')
+        for name in ('quick_lenses','thorough_lenses'):
+            self.assertEqual([l['id'] for l in flow[name] if l['instruction']],['executable-codex-qa'],name)
+        (P/'_bmad/custom/bmad-build.user.toml').write_text('[workflow]\nreview = "none"\n');self.assertIn("bmad-build: workflow.review is 'none'",self.refused(P))
+    def test_two_real_copies_of_a_skill_must_ship_the_same_settings(self):
+        P=self.seven();twin=P/'.claude/skills/bmad-code-review';twin.mkdir(parents=True);(twin/'SKILL.md').write_text('---\nname: bmad-code-review\n---\n')
+        shipped=(P/'.agents/skills/bmad-code-review/customize.toml').read_text();(twin/'customize.toml').write_text(shipped);self.init(P)
+        (twin/'customize.toml').write_text(shipped+'\n[[workflow.review_levels]]\ncode = "xhigh"\nprompt = "their own way"\n')
+        self.assertIn('installed twice with different settings',self.refused(P))
+    def test_a_level_code_in_another_script_is_written_as_it_is(self):
+        P=self.seven();shipped=P/'.agents/skills/bmad-code-review/customize.toml';shipped.write_text(shipped.read_text().replace('code = "high"','code = "high-\U0001F50D"'))
+        self.init(P);self.assertEqual([l['code'] for l in self.levels(P)],['low','medium','high-\U0001F50D']);self.assertTrue(all(l['prompt']==m.review_recipe() for l in self.levels(P)))
+    def test_a_skill_with_review_settings_this_version_does_not_manage_is_named(self):
+        P=self.seven();other=P/'.agents/skills/bmad-new-builder';other.mkdir();(other/'SKILL.md').write_text('---\nname: bmad-new-builder\n---\n')
+        shutil.copy(self.F/'bmad-agent-dev.customize.toml',other/'customize.toml')
+        plain=P/'.agents/skills/bmad-help';plain.mkdir();(plain/'SKILL.md').write_text('---\nname: bmad-help\n---\n');(plain/'customize.toml').write_text('[workflow]\nicon = "x"\n')
+        odd=P/'.agents/skills/bmad-odd';odd.mkdir();(odd/'SKILL.md').write_text('---\nname: bmad-odd\n---\n');(odd/'customize.toml').write_text('[workflow]\nreview = "x"\n[[workflow.review_tiers]]\ncode = "a"\n')
+        doc=P/'.agents/skills/bmad-review';doc.mkdir();(doc/'SKILL.md').write_text('---\nname: bmad-review\n---\n');(doc/'customize.toml').write_text('[workflow]\nreview_guidance = []\n[[workflow.lenses]]\ncode = "adversarial"\n')
+        self.assertEqual(m.bmad7_unmanaged(P),['bmad-new-builder','bmad-odd']);shutil.rmtree(odd);shutil.rmtree(doc)   # the document reviewer is not a gate                       # a shape nobody knows yet is named too
+        self.assertEqual(m.bmad7_unmanaged(P),['bmad-new-builder']);said,w=self.init(P)
+        self.assertIn('NOT COVERED: bmad-new-builder',said);self.assertIn('afp update',said);self.assertFalse((P/'_bmad/custom/bmad-new-builder.toml').exists())
+    def test_bmad_6_files_left_by_an_upgrade_mean_not_ready_until_bmads_setup_has_run(self):
+        P=self.seven();(P/'_bmad/_config').mkdir();(P/'_bmad/_config/manifest.yaml').write_text('version: 6.11.0\n');before=_snapshot(P/'_bmad')
+        said,w=self.init(P);self.assertIn("BMAD 6 files are still here (_bmad/_config/manifest.yaml): BMAD's own setup has not been run since the upgrade",said)
+        self.assertEqual(_snapshot(P/'_bmad'),before)
+        os.remove(P/'_bmad/_config/manifest.yaml');said,w=self.init(P);self.assertIn("checked by BMAD's resolver",said)
+    def test_a_refusal_from_the_command_line_is_a_message_and_exit_3_not_a_crash(self):
+        P=self.seven();self.team(P,'bmad-code-review','[[workflow.review_levels]]\ncode = "medium"\nprompt = "skim"\n')
+        run=subprocess.run([sys.executable,str(SOURCE/'manage.py'),'init',str(P)],capture_output=True,text=True,env=self.child_env())
+        self.assertEqual(run.returncode,3,run.stderr);self.assertNotIn('Traceback',run.stderr);self.assertIn("agentic-flow: ",run.stderr);self.assertIn("review level 'medium'",run.stderr)
+    def test_documents(self):
+        notice=(self.F/'NOTICE.md').read_text();self.assertIn('2047f07bc848a1f92fa28790237092cf3d260427',notice);self.assertIn('bmad-agent-dev.customize.toml',notice);self.assertIn('bmad-code-review.levels.customize.toml',notice)
+        self.assertIn('review level',(SOURCE/'README.md').read_text());self.assertIn('\n155. ',(SOURCE.parent/'DECISIONS-2026-12-16.md').read_text())
 
 
 REAL_RUN=subprocess.run

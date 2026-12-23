@@ -175,22 +175,43 @@ halts a skill on a key it does not declare), and it makes, repoints and mirrors 
 workflow's `bmad-*` skills. Everything else is as for any project, and the settings file's `baseline`
 says BMAD 7.
 
-In a BMAD 7 project that is ready (both `bmad-build-auto` and `bmad-code-review` installed as real
-files, `_bmad/scripts/resolve_customization.py` and `_bmad/config.toml` present, which BMAD's own setup
-creates), `init` configures the mandatory independent review before it writes anything else. It adds
-one block to each skill's team file `_bmad/custom/<skill>.toml`, between `# agentic-flow:review:start`
-and `# agentic-flow:review:end` as the file's last lines: the review as a lens in both
-`workflow.quick_lenses` and `workflow.thorough_lenses`, and the built-in lenses of each list blanked.
-Then it runs BMAD's resolver for both skills and accepts the result only if, in BMAD's own merge of
-every layer (rules files, team files, personal files, an outer workspace), the review lens is there
-once with its instruction and no `when`, the built-in lenses are off, `workflow.review` is not `none`,
-and BMAD's check of the files passes. If not, both files are put back exactly as they were, nothing
+In a BMAD 7 project that is ready (`bmad-code-review` and at least one building skill, `bmad-build`,
+`bmad-build-auto` or `bmad-agent-dev`, installed as real files; `_bmad/scripts/resolve_customization.py` and
+`_bmad/config.toml` present, which BMAD's own setup creates; no BMAD 6 manifest left from an upgrade),
+`init` configures the mandatory independent review before it writes anything else, in every one of those
+skills the project has. It adds one block to each skill's team file `_bmad/custom/<skill>.toml`, between
+`# agentic-flow:review:start` and `# agentic-flow:review:end` as the file's last lines.
+
+BMAD has changed how a skill takes a review between releases, so `init` reads the shape from the skill's
+own `customize.toml` and never assumes it:
+
+- **Review levels** (`workflow.review_levels`, `bmad-code-review` and `bmad-agent-dev` since BMAD 7.3):
+  every review level BMAD ships is restated with the review as its prompt, including a level that skipped
+  review, so no choice of level at run time goes round it. `workflow.review` is left as it is.
+- **Two lens lists** (`workflow.quick_lenses` and `workflow.thorough_lenses`): the review is added as a
+  lens in both and the built-in lenses of each are blanked.
+- A level that names a model, or a `workflow.review_model`, stops the run: the review runs its own reviewer.
+- **Anything else** is a BMAD this version does not know: nothing is written and `init` says to update
+  agentic-flow. If another installed BMAD skill has review settings and is not one of the three above,
+  `init` prints a `NOT COVERED` line naming it.
+
+Then it runs BMAD's resolver for each skill and accepts the result only if, in BMAD's own merge of
+every layer (rules files, team files, personal files, an outer workspace), every active review level
+runs the review and `workflow.review` names an active level (levels), or the review lens is there
+once with its instruction and no `when`, the built-in lenses are off and `workflow.review` is not `none`
+(lenses), and BMAD's check of the files passes. If not, every file is put back exactly as it was, nothing
 else is written in the project, and `init` stops with what was wrong and which files to look at. It
 will never edit what a team or a person wrote: a team file with its own entry for one of those lenses,
 lists written inline, content after the block, or a personal or rules file that switches the review
 off each stop the run until the owner of that file changes it. A project that is not ready is left as
 described above and `init` says what is missing and that the review is not yet configured;
-`POLICY.md` requires the review either way. `init` runs the project's own copy of BMAD's resolver, as
+`POLICY.md` requires the review either way.
+
+**What settings cannot enforce.** This makes the review what a BMAD skill runs when it reviews. It does
+not make every path review: someone who starts a skill with an explicit override for that one run
+(`workflow.review=none` on `bmad-build-auto`, or a level of their own) gets what they asked for, and
+`bmad-agent-dev`'s TEST and SIMPLIFY actions can commit without reaching its review step at all. The
+workflow's own gates (the Stop hook, the pull request rules in `POLICY.md`) are what hold in those cases. `init` runs the project's own copy of BMAD's resolver, as
 every BMAD 7 skill does: run it only on a repository you trust. A
 `skills-lock.json` that is a link, is not a regular file, or is not a JSON object stops `init` before
 it writes anything, because the project's BMAD version is then unknown. Without a lock, or with a

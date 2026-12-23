@@ -7,6 +7,13 @@ https://github.com/bmad-code-org/BMAD-METHOD at commit 466d3822ba28eeff215d08a52
 - `bmad-build-auto.customize.toml`: `skills/method/bmad-build-auto/customize.toml`
 - `bmad-code-review.customize.toml`: `skills/method/bmad-code-review/customize.toml`
 
+Two more are copied unchanged from the same repository at commit 2047f07bc848a1f92fa28790237092cf3d260427
+(after BMAD Method 7.3.0), where the review settings changed shape:
+
+- `bmad-code-review.levels.customize.toml`: `skills/method/bmad-code-review/customize.toml`
+- `bmad-agent-dev.customize.toml`: `skills/method/bmad-agent-dev/customize.toml`
+- `bmad-build.customize.toml`: `skills/method/bmad-build/customize.toml`
+
 They are run and read by the tests in `workflow/tests/test_manage.py` and are not part of the workflow.
 
 Their licence, as BMAD Method's `LICENSE` file gives it:
