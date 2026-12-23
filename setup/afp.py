@@ -1107,6 +1107,18 @@ def bmad_tool(repo, package, args):
         return None
 
 
+BMAD_KNOWN = 7      # the BMAD generation this agentic-flow can set up; with no pin, set-up stays inside it
+BMAD_PATHS = [".agents/skills", ".claude/skills", "_bmad", "skills-lock.json"]
+
+
+def bmad_uncommitted(repo):
+    """Uncommitted changes in the files BMAD's updater rewrites. BMAD keeps a project's own settings
+    (_bmad/custom) apart and leaves them alone, but it overwrites its skills: with those committed, anything
+    an update replaces is in git."""
+    r = run(["git", "-C", str(repo), "status", "--porcelain", "--", *BMAD_PATHS])
+    return r.returncode != 0 or bool(r.stdout.strip())
+
+
 def bmad7_install(repo, cfg, dt, kind, yes):
     """BMAD installs, updates and upgrades itself; set-up finds out what is there and runs BMAD's own
     tool before the workflow's init (decision 156). Returns "installed" (BMAD 7 installed, or BMAD 6
@@ -1117,7 +1129,9 @@ def bmad7_install(repo, cfg, dt, kind, yes):
     except ValueError as e:
         bad(f"{e}; fix it with  afp config set  (afp config set bmad.version null  means BMAD's latest release)")
         return None
-    package = f"bmad-method@{version or 'latest'}"
+    # With no pin: the newest release of the BMAD generation this agentic-flow knows (npm reads "@7" as the
+    # highest 7.x). A new generation is taken up by a release of agentic-flow that knows it, never by a date.
+    package = f"bmad-method@{version or BMAD_KNOWN}"
     attended = not yes and terminal()
     gen, why = workflow_generation(dt, repo)
     if gen is None:
@@ -1129,6 +1143,12 @@ def bmad7_install(repo, cfg, dt, kind, yes):
         if not confirm(f"Update BMAD with its own updater (npx {package} update)?", True, not attended):
             say("        BMAD not updated")
             return "present"
+        if bmad_uncommitted(repo):
+            # An update on top of uncommitted edits could not be told apart from them, or undone.
+            warn("BMAD's files here have uncommitted changes (" + ", ".join(BMAD_PATHS) + ")")
+            if not attended or not confirm("Update anyway? What the update replaces could not be got back from git", False):
+                say("        BMAD not updated: commit or stash those changes, then run  afp project setup  again")
+                return "present"
         node = bmad_node(version)
         if not node:
             if node is False:
