@@ -154,3 +154,31 @@ published; it waits for B2, since it would otherwise ship the set-up behaviour t
 npm publishing is the owner's step (this workspace has no npm sign-in). Windows: not tested, by the
 owner's choice. Open product question: worktree clean-up refuses on any machine with git-lfs installed.
 
+## 2026-12-23: reviewer tier, and BMAD moved under us
+
+**Reviewer default is Codex sol** (merged, PR #17, decision 154). Comparison on two reviews whose defects
+were known from astra's reviews (the guard at d22255f, 15 defects; the release change at ab9e94d, 6):
+
+| Tier | Guard (15 known) | Release change (6 known) | Notes |
+|---|---|---|---|
+| sol 6.2, high | all 15, 44 findings in all | all 6, 25 findings in all | also found most of what astra's second reviews found; more marginal findings to sort; its first guard run failed outright (exit 1, no output) and passed on a rerun |
+| luna 6, high | 4 | 1 | the release run did not follow the verdict format, so the runner could not use it |
+
+Grooming and review in this repository run on sol from here on. Luna is not fit for the independent review.
+
+**BMAD's review settings changed overnight** (7.3.0; `bmad-code-review` now has `review_levels` with codes
+`low`, `medium`, `high`, `review_model`, `extra_review_lenses`, and `medium_lenses` / `high_lenses`; no
+`quick_lenses` / `thorough_lenses`). `bmad-build-auto` still has the two lens lists. `bmad.version` pins
+only BMAD's installer: modules come from each repository's main branch. Story A2's review configuration
+therefore refuses on a fresh install today (it fails closed and names the keys). Evidence run: a
+repository set up on BMAD 6 by `main`, upgraded by BMAD's installer, BMAD's setup and v6 clean-up run with
+default answers: BMAD's part worked; `init` refused on `bmad-code-review`.
+
+Owner decision: **follow BMAD's latest, with a daily canary.**
+
+| Story | What | State |
+|---|---|---|
+| A3 | The independent review for BMAD's current review settings (`review_levels`), written so that a skill is configured by what its own `customize.toml` declares, not by a fixed list of keys | next |
+| Canary | Nightly CI job: install the latest BMAD into an empty repository, run BMAD's setup with default answers, run `init`, fail if the review is not effective | next, with A3 |
+| B2 | `afp project setup` drives BMAD's installer, update and upgrade. Groomed (both passes "not ready"); needs A3 first, plus: v6 leftovers must make a project "not ready" until `bmad setup` has run; "attended" must also check stdout and pass `-d`; the `bmad-method` tooling branch; Node checked only before a tool runs | after A3 |
+
