@@ -136,7 +136,11 @@ set-up finds out what the repository has and runs BMAD's own tool there, with No
 
 - **No BMAD.** It asks "Install BMAD?" (default yes) and runs BMAD's installer, which installs BMAD 7.
   Declining sets the repository up on the workflow's BMAD 6 baseline.
-- **BMAD 7.** It asks "Update BMAD?" (default yes) and runs `npx -y bmad-method@latest update`. A
+- **BMAD 7.** It asks "Update BMAD?" (default yes) and runs `npx -y bmad-method@7 update`. With no pin that
+  is the newest 7.x: a later BMAD generation is taken up only by a release of agentic-flow that knows it.
+  BMAD keeps a project's own settings (`_bmad/custom`) apart and its updater leaves them alone, but it
+  rewrites its skills, so the update runs only when BMAD's files have no uncommitted changes (attended,
+  it asks; unattended, it skips and says so). A
   failed update is a warning: the repository is still BMAD 7 (possibly with some modules updated and
   others not), and set-up goes on.
 - **BMAD 6** (a `_bmad` folder, or `bmad` skills in a skills folder). It says so and asks
@@ -144,7 +148,7 @@ set-up finds out what the repository has and runs BMAD's own tool there, with No
   once more; on no the repository stays on BMAD 6.
 
 A run is **attended** when a person is at the terminal (input and output both) and `--yes` was not
-given. Attended, the installer is `npx -y bmad-method@latest install` with the terminal handed to it, so
+given. Attended, the installer is `npx -y bmad-method@7 install` with the terminal handed to it, so
 you choose modules and tools; BMAD's installer will not ask its questions inside an agent session, so
 use a plain terminal. Not attended, set-up takes each default, installs with fixed answers
 (`install -m <bmad.modules> -t claude-code,codex -y`; `bmad.modules` is a list, by default

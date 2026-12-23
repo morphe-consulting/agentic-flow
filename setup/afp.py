@@ -183,7 +183,7 @@ def checklist(title, items, yes=False):
         if ans in ("a", "all"):
             state = {k: True for k in state}; continue
         if ans in ("n", "none"):
-            state = {k: False for k in state}; continue
+            return []                                 # none, and done: no second Enter
         for tok in ans.replace(",", " ").split():
             if tok.isdigit() and 1 <= int(tok) <= len(items):
                 k = items[int(tok) - 1][0]; state[k] = not state[k]
@@ -248,7 +248,12 @@ def check_prereqs(cfg, yes=False, install_missing=False, fix=True):
         else:
             missing.append(key)
     v = sys.version_info
-    (ok if v >= (3, 9) else bad)(f"Python {v.major}.{v.minor} (3.9 or later needed)")
+    if v >= (3, 11):
+        ok(f"Python {v.major}.{v.minor}")
+    elif v >= (3, 9):
+        warn(f"Python {v.major}.{v.minor}: enough for this installer, but the development workflow needs 3.11 or later")
+    else:
+        bad(f"Python {v.major}.{v.minor} (3.9 or later needed; 3.11 for the development workflow)")
     if not missing:
         return []
     pm = linux_pm()
@@ -498,6 +503,13 @@ def write_adapter_stub(category, tool):
         f"in `process/` with {tool}. Until it is written, bots on this machine cannot use {tool} for this.\n",
         encoding="utf-8")
     return path
+
+
+def afp_version():
+    try:
+        return "afp " + str(json.loads((REPO / "package.json").read_text(encoding="utf-8"))["version"])
+    except Exception:
+        return "afp (version unknown)"
 
 
 def show_banner():
@@ -785,13 +797,14 @@ def setup_dev_tooling(path, yes, kind="built-in"):
                                                else "could not install tomlkit and pyyaml; install them for this Python")
     else:
         ok("tomlkit and pyyaml present")
-    share = af.HOME / ".local" / "share" / "executable-workflow"
-    if SYSTEM != "Windows" and not share.exists():
+    # The workflow's own set-up (globals, below) keeps the earlier name, executable-workflow, linked as well.
+    share = af.HOME / ".local" / "share" / "agentic-flow"
+    if SYSTEM != "Windows" and not share.exists() and not share.is_symlink():
         share.parent.mkdir(parents=True, exist_ok=True)
         share.symlink_to(path)
         ok(f"linked {share}")
     shim_dir = af.HOME / ".local" / "bin"
-    shim = shim_dir / ("executable-workflow.cmd" if SYSTEM == "Windows" else "executable-workflow")
+    shim = shim_dir / ("agentic-flow.cmd" if SYSTEM == "Windows" else "agentic-flow")
     if not shim.exists():
         shim_dir.mkdir(parents=True, exist_ok=True)
         if SYSTEM == "Windows":
@@ -1094,6 +1107,18 @@ def bmad_tool(repo, package, args):
         return None
 
 
+BMAD_KNOWN = 7      # the BMAD generation this agentic-flow can set up; with no pin, set-up stays inside it
+BMAD_PATHS = [".agents/skills", ".claude/skills", "_bmad", "skills-lock.json"]
+
+
+def bmad_uncommitted(repo):
+    """Uncommitted changes in the files BMAD's updater rewrites. BMAD keeps a project's own settings
+    (_bmad/custom) apart and leaves them alone, but it overwrites its skills: with those committed, anything
+    an update replaces is in git."""
+    r = run(["git", "-C", str(repo), "status", "--porcelain", "--", *BMAD_PATHS])
+    return r.returncode != 0 or bool(r.stdout.strip())
+
+
 def bmad7_install(repo, cfg, dt, kind, yes):
     """BMAD installs, updates and upgrades itself; set-up finds out what is there and runs BMAD's own
     tool before the workflow's init (decision 156). Returns "installed" (BMAD 7 installed, or BMAD 6
@@ -1104,7 +1129,9 @@ def bmad7_install(repo, cfg, dt, kind, yes):
     except ValueError as e:
         bad(f"{e}; fix it with  afp config set  (afp config set bmad.version null  means BMAD's latest release)")
         return None
-    package = f"bmad-method@{version or 'latest'}"
+    # With no pin: the newest release of the BMAD generation this agentic-flow knows (npm reads "@7" as the
+    # highest 7.x). A new generation is taken up by a release of agentic-flow that knows it, never by a date.
+    package = f"bmad-method@{version or BMAD_KNOWN}"
     attended = not yes and terminal()
     gen, why = workflow_generation(dt, repo)
     if gen is None:
@@ -1116,6 +1143,12 @@ def bmad7_install(repo, cfg, dt, kind, yes):
         if not confirm(f"Update BMAD with its own updater (npx {package} update)?", True, not attended):
             say("        BMAD not updated")
             return "present"
+        if bmad_uncommitted(repo):
+            # An update on top of uncommitted edits could not be told apart from them, or undone.
+            warn("BMAD's files here have uncommitted changes (" + ", ".join(BMAD_PATHS) + ")")
+            if not attended or not confirm("Update anyway? What the update replaces could not be got back from git", False):
+                say("        BMAD not updated: commit or stash those changes, then run  afp project setup  again")
+                return "present"
         node = bmad_node(version)
         if not node:
             if node is False:
@@ -1278,7 +1311,11 @@ def cmd_project_setup(a, cfg):
     r = run(["git", "-C", str(repo), "status", "--porcelain"])
     if r.stdout.strip():
         say("  The repository now has uncommitted changes from this set-up: review them and open a pull request.")
-    if tool == "agentic-flow" and seven == "installed":
+    # BMAD's own setup creates _bmad/scripts; until it has run, init cannot write or check the review.
+    unready = seven == "present" and not (repo / "_bmad" / "scripts" / "resolve_customization.py").exists()
+    if tool == "agentic-flow" and unready:
+        warn("the mandatory independent review is NOT configured in this repository yet (BMAD's own setup has not been run here)")
+    if tool == "agentic-flow" and (seven == "installed" or unready):
         say("  Next: in an agent session in this repository say  bmad setup , then run  afp project setup  here again:")
         say("        that run configures and checks the mandatory review, which is not in place until then.")
     say(f"  Next: in Orca, tell {name}'s bot to read SETUP.md in {REPO} and carry it out.")
@@ -1430,6 +1467,7 @@ def cmd_uninstall(a):
 
 def main():
     ap = argparse.ArgumentParser(prog="afp", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--version", action="version", version=afp_version())
     sub = ap.add_subparsers(dest="cmd", required=True)
     i = sub.add_parser("install", help="guided set-up (safe to run again)")
     i.add_argument("--yes", "-y", action="store_true", help="take every default, install missing tools, ask nothing")

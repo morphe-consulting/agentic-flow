@@ -18,7 +18,7 @@ before this keep following `main` until someone moves them.
   before), into `bmad-code-review` and every building skill a project has (`bmad-build`, `bmad-build-auto`,
   `bmad-agent-dev`).
 - `afp project setup` lets BMAD install, update and upgrade itself. A repository with no BMAD is offered
-  BMAD 7 (`npx -y bmad-method@latest install`; default yes), one with BMAD 7 is updated
+  BMAD 7 (`npx -y bmad-method@7 install`; default yes), one with BMAD 7 is updated
   (`bmad-method update`), and one with BMAD 6 is offered the upgrade with no as the default. At a terminal
   BMAD's installer asks its own questions; with `--yes` or no terminal the answers are fixed and BMAD 6 is
   never upgraded. `bmad.version` is now an optional pin; unset means the latest release, no longer "off".
@@ -35,6 +35,10 @@ it; `afp guard install` runs that every 10 minutes. Not installed by anything el
 **The banner.** The installer opens with the Agentic Flow banner; the logo is in the README.
 
 **Fixes.**
+- Set-up stays inside the BMAD generation it knows (`bmad-method@7`, the newest 7.x, when no version is pinned),
+  and updates BMAD only when BMAD's files have no uncommitted changes (decision 157).
+- `afp --version`. In the installer: answering `n` to a checklist is "none, and done"; the Python line says what
+  the workflow needs (3.11); the workflow's link and command are created under the name `agentic-flow`.
 - `afp hours --apply` and other first arguments starting with a dash were refused by the command line.
 - Saving settings dropped any nested key named `version`.
 

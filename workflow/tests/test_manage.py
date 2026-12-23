@@ -2853,7 +2853,7 @@ class AfpProjectSetup(unittest.TestCase):
     def fake(self,cmd,**kw):
         # A shell string is recorded whole, as one part.
         cmd=[cmd] if isinstance(cmd,(str,bytes)) else [str(part) for part in cmd];cmd=[part.decode() if isinstance(part,bytes) else part for part in cmd];self.calls.append((cmd,kw.get('cwd')));done=lambda rc=0,out='',err='':subprocess.CompletedProcess(cmd,rc,out,err)
-        if cmd[0]=='git': return done(0,str(self.repo)+'\n' if 'rev-parse' in cmd else '')
+        if cmd[0]=='git': return done(0,str(self.repo)+'\n' if 'rev-parse' in cmd else (' M .agents/skills/bmad-help/SKILL.md\n' if getattr(self,'dirty',False) and '--' in cmd else ''))
         if cmd[0]=='node': return done(self.node)
         if cmd[0]=='npx':
             self.kws.append(kw);update=cmd[3]=='update';code=self.update if update else self.installer
@@ -2901,7 +2901,7 @@ class AfpProjectSetup(unittest.TestCase):
             self.fresh()
             if bmad is None: self.config.unlink(missing_ok=True)
             else: self.setting(**bmad)
-            rc,out=self.setup();self.assertEqual(rc,0,out);self.assertEqual(self.npx(),[(['npx','-y','bmad-method@latest','install','-d',str(self.repo),'-m','method','-t','claude-code,codex','-y'],self.repo)])
+            rc,out=self.setup();self.assertEqual(rc,0,out);self.assertEqual(self.npx(),[(['npx','-y','bmad-method@7','install','-d',str(self.repo),'-m','method','-t','claude-code,codex','-y'],self.repo)])
             self.assertTrue(self.ran('init'));self.assertTrue(self.recorded())
     def test_installs_pinned_then_runs_init_and_says_what_is_next(self):
         self.setting(version='7.2.1',modules=['method','tea']);rc,out=self.setup();self.assertEqual(rc,0,out)
@@ -2934,7 +2934,7 @@ class AfpProjectSetup(unittest.TestCase):
         self.assertEqual(rc,0,out);self.assertEqual(self.npx(),[(['npx','-y','bmad-method@7.3.0','install','-d',str(self.repo)],self.repo)])
     # Rule 2: attended.
     def test_yes_or_a_stdout_that_is_no_terminal_is_not_attended(self):
-        want=[(['npx','-y','bmad-method@latest','install','-d',str(self.repo),'-m','method','-t','claude-code,codex','-y'],self.repo)]
+        want=[(['npx','-y','bmad-method@7','install','-d',str(self.repo),'-m','method','-t','claude-code,codex','-y'],self.repo)]
         with self.attended(): rc,out=self.setup(yes=True)   # --yes at a terminal
         self.assertEqual(rc,0,out);self.assertEqual(self.npx(),want);self.assertFalse(self.prompts)
         self.fresh()
@@ -2949,7 +2949,7 @@ class AfpProjectSetup(unittest.TestCase):
     # Rule 4: nothing there.
     def test_attended_install_hands_the_terminal_to_bmad_and_runs_init_without_a_second_question(self):
         with self.attended({"workflow's init":'n'}): rc,out=self.setup(yes=False)
-        self.assertEqual(rc,0,out);self.assertEqual(self.npx(),[(['npx','-y','bmad-method@latest','install','-d',str(self.repo)],self.repo)])
+        self.assertEqual(rc,0,out);self.assertEqual(self.npx(),[(['npx','-y','bmad-method@7','install','-d',str(self.repo)],self.repo)])
         self.assertEqual(self.order(),['gen','node','npx','gen','init']);self.assertTrue(self.recorded());self.assertIn('bmad setup',out);self.assertIn('afp project setup',out);self.assertIn('mandatory review',out)
         (prompt,)=self.bmad_prompts();self.assertIn('Install BMAD',prompt);self.assertIn('[Y/n]',prompt);self.assertFalse([p for p in self.prompts if "workflow's init" in p])
         self.assertFalse([k for kw in self.kws for k in kw if k in ('capture_output','stdout','stderr','stdin','input')])
@@ -2960,14 +2960,28 @@ class AfpProjectSetup(unittest.TestCase):
         self.assertTrue([p for p in self.prompts if "workflow's init" in p])
     # Rule 5: BMAD 7 there.
     def test_bmad_7_there_is_updated_not_installed_even_beside_a_manifest(self):
-        for bmad,package in (({},'bmad-method@latest'),({'version':'7.2.1','modules':['method','tea']},'bmad-method@7.2.1')):
+        for bmad,package in (({},'bmad-method@7'),({'version':'7.2.1','modules':['method','tea']},'bmad-method@7.2.1')):
             self.fresh();self.setting(**bmad);self.make7();self.make6()
             rc,out=self.setup();self.assertEqual(rc,0,out);self.assertEqual(self.npx(),[(['npx','-y',package,'update','-d',str(self.repo)],self.repo)])
-            self.assertEqual(self.order(),['gen','node','npx','gen','init']);self.assertTrue(self.recorded());self.assertNotIn('bmad setup',out);self.assertIn('BMAD updated',out)
+            self.assertEqual(self.order(),['gen','node','npx','gen','init']);self.assertTrue(self.recorded());self.assertIn('BMAD updated',out)
+            self.assertIn('review is NOT configured',out);self.assertIn('bmad setup',out)   # BMAD's setup has not run in this repository
+            (self.repo/'_bmad/scripts').mkdir(parents=True,exist_ok=True);(self.repo/'_bmad/scripts/resolve_customization.py').write_text('')
+            rc,out=self.setup();self.assertEqual(rc,0,out);self.assertNotIn('review is NOT configured',out);self.assertNotIn('bmad setup',out)
         self.fresh();self.make7()
         with self.attended(): rc,out=self.setup(yes=False)   # Enter takes the default, yes
-        self.assertEqual(rc,0,out);self.assertEqual(self.npx(),[(['npx','-y','bmad-method@latest','update','-d',str(self.repo)],self.repo)])
+        self.assertEqual(rc,0,out);self.assertEqual(self.npx(),[(['npx','-y','bmad-method@7','update','-d',str(self.repo)],self.repo)])
         (prompt,)=self.bmad_prompts();self.assertIn('Update BMAD',prompt);self.assertIn('[Y/n]',prompt);self.assertFalse([p for p in self.prompts if "workflow's init" in p]);self.assertTrue(self.ran('init'))   # init is not a question on BMAD 7
+    def test_uncommitted_bmad_files_stop_an_unattended_update_and_are_a_question_attended(self):
+        self.make7();self.dirty=True
+        rc,out=self.setup();self.assertEqual(rc,0,out);self.assertFalse(self.npx());self.assertIn('uncommitted changes',out);self.assertIn('BMAD not updated',out);self.assertTrue(self.ran('init'));self.assertTrue(self.recorded())
+        self.fresh();self.make7()
+        with self.attended(): rc,out=self.setup(yes=False)      # Enter: update yes, then "update anyway?" default no
+        self.assertEqual(rc,0,out);self.assertFalse(self.npx());self.assertTrue([p for p in self.prompts if 'Update anyway' in p and '[y/N]' in p])
+        self.fresh();self.make7()
+        with self.attended({'Update anyway':'y'}): rc,out=self.setup(yes=False)
+        self.assertEqual(rc,0,out);self.assertEqual(len(self.npx()),1);self.assertIn('BMAD updated',out)
+    def test_with_no_pin_set_up_stays_inside_the_bmad_generation_it_knows(self):
+        self.assertEqual(self.afp.BMAD_KNOWN,7);self.make7();rc,out=self.setup();self.assertEqual(self.npx()[0][0][2],'bmad-method@7')
     def test_declining_the_update_runs_nothing(self):
         self.setting(version='7.2.1');self.make7();self.node=1
         with self.attended({'Update BMAD':'n'}): rc,out=self.setup(yes=False)
@@ -2997,7 +3011,7 @@ class AfpProjectSetup(unittest.TestCase):
         for kind in ('manifest','agents','claude','folder'):
             self.fresh();self.setting(modules=['method','tea']);self.make6(kind)
             with self.attended({'Upgrade':'y',"workflow's init":'n'}): rc,out=self.setup(yes=False)
-            self.assertEqual(rc,0,out);self.assertEqual(self.npx(),[(['npx','-y','bmad-method@latest','install','-d',str(self.repo)],self.repo)]);self.assertEqual(self.order(),['gen','node','npx','gen','init'])
+            self.assertEqual(rc,0,out);self.assertEqual(self.npx(),[(['npx','-y','bmad-method@7','install','-d',str(self.repo)],self.repo)]);self.assertEqual(self.order(),['gen','node','npx','gen','init'])
             self.assertTrue(self.recorded());self.assertIn('bmad setup',out);self.assertIn('mandatory review',out);self.assertFalse([p for p in self.prompts if "workflow's init" in p])
     def test_an_upgrade_bmad_ends_non_zero_is_not_upgraded_and_stops(self):
         for code in (1,127):   # 1 is also what BMAD exits with when the person declines at its own question
@@ -3033,7 +3047,7 @@ class AfpProjectSetup(unittest.TestCase):
                 if answers is None: rc,out=self.setup()
                 else:
                     with self.attended(answers): rc,out=self.setup(yes=False)
-                self.assertEqual(rc,0,out);self.assertFalse(self.npx());self.assertTrue(self.ran('node'));self.assertTrue(self.ran('init'));self.assertTrue(self.recorded());self.assertIn('Node.js 22',out);self.assertIn(said,out);self.assertNotIn('bmad setup',out)
+                self.assertEqual(rc,0,out);self.assertFalse(self.npx());self.assertTrue(self.ran('node'));self.assertTrue(self.ran('init'));self.assertTrue(self.recorded());self.assertIn('Node.js 22',out);self.assertIn(said,out);self.assertNotIn('BMAD 7 installed',out)
     # Rule 9: failures stop set-up.
     def test_a_workflow_that_does_not_know_bmad_7_stops_and_names_the_fix(self):
         for bmad in ({},{'version':'7.2.1'}):
@@ -3061,11 +3075,11 @@ class AfpProjectSetup(unittest.TestCase):
         self.installer=1;rc,out=self.setup();self.assertEqual(rc,1);self.assertEqual(self.config.read_text(),before)
     def test_documents(self):
         readme=(SOURCE.parent/'README.md').read_text()
-        for text in ('bmad.version','bmad.modules','bmad setup','not recorded','bmad-method@latest','Upgrade to BMAD 7','Node 22','not the skills'): self.assertIn(text,readme)
+        for text in ('bmad.version','bmad.modules','bmad setup','not recorded','bmad-method@7','Upgrade to BMAD 7','Node 22','not the skills'): self.assertIn(text,readme)
         self.assertNotIn('when this machine asks for it',readme)
         decisions=(SOURCE.parent/'DECISIONS-2026-12-16.md').read_text()
         self.assertIn('bmad-generation',(SOURCE/'README.md').read_text());self.assertIn('\n151. ',decisions);self.assertIn('\n156. ',decisions)
-        self.assertIn('bmad-method@latest',(SOURCE.parent/'CHANGELOG.md').read_text())
+        self.assertIn('bmad-method@7',(SOURCE.parent/'CHANGELOG.md').read_text())
 
     def test_update_install_and_project_setup_run_no_machine_command(self):
         # Retiring or restoring the machine-wide skill links is only ever a person's explicit command (Story 0c, M7).
