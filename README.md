@@ -1,3 +1,5 @@
+<p align="center"><img src="https://raw.githubusercontent.com/morphe-consulting/agentic-flow/main/assets/agentic-flow-logo.png" alt="Agentic Flow" width="480"></p>
+
 # agentic-flow
 
 A delivery process for software teams whose work is done by AI agents ("bots") under human approval,
