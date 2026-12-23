@@ -3,7 +3,7 @@
 What changed for someone who installs or updates. Decisions and their reasons are in
 `DECISIONS-2026-12-16.md`.
 
-## 2.1.0 (not yet released)
+## 2.1.0 (2026-12-23)
 
 **Releases.** A new install follows the `stable` branch, which moves only at a release. `afp update` says
 which branch a clone follows; `afp update --channel stable` or `--channel main` changes it. Machines set up
