@@ -18,6 +18,7 @@ When it would run and a next precheck follows `--`, that precheck decides instea
 import datetime as dt, json, os, pathlib, subprocess, sys, urllib.parse, urllib.request
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import afp_lib as af
+import host_pressure_precheck as pressure
 
 ACTIVE = ["triage", "backlog", "ready to start", "in progress", "in code review"]
 
@@ -78,7 +79,17 @@ def hotfixes(cfg, team, space):
 
 def main():
     project, team, space, nxt = parse(sys.argv[1:])
-    cfg = af.load()
+    try:
+        cfg = af.load(strict=True, require_present=True)
+    except Exception:
+        print("skip: pressure enrollment settings unavailable", flush=True)
+        sys.exit(1)
+    result = pressure.evaluate(cfg, project)
+    if result is not None:
+        allowed, reason = result
+        print(f"{'check' if allowed else 'skip'}: {reason} (instantaneous, no lease)", flush=True)
+        if not allowed:
+            sys.exit(1)
     if not space:
         team, space = af.project_space(project, cfg)
     ok, now = in_hours(cfg, project)

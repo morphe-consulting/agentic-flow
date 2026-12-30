@@ -4,6 +4,59 @@
 `README.md`. It installs and checks the tools, saves this machine's answers and wires the hours gate,
 the pacer and the Stop hook. `afp status` shows what is still missing. The stages below assume it ran.
 
+## Machine project enrollment audit
+
+After guided installation or an attended `afp update`, the installer inventories the local runner's
+ready Git repository setups and explicitly recorded Agentic Flow repositories. It reports
+**enrolled** (a valid repository marker and one exact AFP path registration), **unenrolled**,
+**excluded**, and **unknown**. Enrollment is not proof that every running agent follows Agentic
+Flow or that the bot's tracker, automations, and approval rules are ready. Repeat this audit on
+each actual execution host; paired servers and remote paths are not guessed at or converted from
+the UI machine. An unavailable inventory means incomplete coverage, not that no projects exist.
+
+For each verified unenrolled local repository, the installer offers:
+
+- **Convert:** explicitly choose standard repository setup for the displayed primary checkout. The
+  checkout must be clean; any existing tracker/bot record is preserved and binding an unbound
+  record needs confirmation. After all prompts the canonical path registrations and selected record are compared to the audit again, and checked again immediately before writing the registry. A change or unreadable registry stops conversion/registration rather than overriding another record. This is an identity recheck, not an atomic lock across every writer; if setup has already changed the checkout, inspect its changes before retrying. Review resulting repository changes and the independent review
+  setup. Bot-side conversion (`CONVERT.md` for an existing bot, this file for a new one) and
+  activation remain separate; the audit does not alter bots, tasks, or external projects.
+- **Defer (default):** record a decision to revisit next time; no conversion.
+- **Exclude:** record the local canonical checkout and its project identity. It remains visible
+  in audit output but does not prompt again for that identity. A relocated or different project
+  is audited again. Exclude is offered only when a verified Orca project identity exists;
+  AFP-only records without that identity can Convert or Defer.
+
+`afp project reconcile` repeats the audit without a machine install or update.
+`afp project reconcile --yes`, noninteractive invocations, `afp install --yes`, and
+`afp update --yes` are report-only **for reconciliation**; the existing host installation/update
+behavior is unchanged. They do not convert, exclude, or opt repositories into cloud execution.
+To re-open an exclusion, remove its exact path/identity decision from the machine-local
+`project_reconciliation.decisions` configuration after reviewing it, then run the attended audit.
+An older installed CLI that predates this audit may need a second invocation after updating.
+
+### Optional Claude Cloud pilot (not active by default)
+
+For an enrolled GitHub repository, an attended audit offers a distinct opt-in to a future
+Claude Code cloud worker pilot. The operator must confirm this exact repository is allowed to run
+on Anthropic's infrastructure. Only an authorized, committed and pushed GitHub branch is in scope,
+never a local bundle upload, production data, secrets, or automatic deployment. The installer
+checks only whether `claude --help` advertises cloud sessions and `claude auth status --json`
+indicates a first-party subscription in that CLI context. A system CLI login is not proof of
+an Orca-managed account's access. Organization policy, allowed repository/GitHub App access,
+cloud environment, and a separately approved test remain prerequisites; no cloud commands are
+launched by setup. The per-project `cloud_pilot` record is a preference (requested if checks are
+missing, owner-approved if they are present), not a runnable dispatch. Local execution is unchanged. Enrollment and the canonical origin are checked again before
+consent is saved; changed identities require a fresh audit. Cloud preference requires exactly one raw origin URL and one effective fetch and push URL, all resolving to the same canonical GitHub repository. Ambiguous, duplicate, blank, or rewritten-to-a-different-repository URLs disable cloud opt-in without changing ordinary audit or Convert eligibility.
+See [Anthropic's cloud documentation](https://code.claude.com/docs/en/claude-code-on-the-web).
+
+Host resource admission is separate from the provider-usage limit. Existing installations retain
+report mode. Configure an exact existing registered project and explicitly enroll only launch paths
+that cooperate with the shared gate; see [Host capacity](docs/HOST-CAPACITY.md) for the actual
+commands, one-project cap, scheduled precheck and optional durable lifecycle. The installer does
+not throttle native chat, native Run now, saved-session restores or any unwrapped automation;
+these remain unmanaged. No native bot is recreated, stopped, or enabled by enrollment.
+
 **For a person:** in the project's bot chat, say:
 
 > Read `SETUP.md` in the process repository at `<where you cloned it>` and carry it out for this project.

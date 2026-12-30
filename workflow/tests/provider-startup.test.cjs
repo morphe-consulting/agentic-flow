@@ -1,3 +1,4 @@
+require('./isolate.cjs');
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {codex}=require('../terminal/providers.cjs');
 for(const cancelled of [true,false])test('Codex startup '+(cancelled?'honors interruption before thread/turn':'inherits native write permissions'),async()=>{
@@ -15,6 +16,6 @@ const fs=require('fs');require('readline').createInterface({input:process.stdin}
   if(cancelled)await assert.rejects(run);else await run;
   const calls=fs.readFileSync(log,'utf8').trim().split('\n').map(JSON.parse);
   if(cancelled){assert.ok(!calls.some(c=>['thread/start','turn/start'].includes(c.method)));}
-  else{const p=calls.find(c=>c.method==='thread/start').params;assert.equal(p.sandbox,undefined);assert.equal(p.approvalPolicy,undefined);}
+  else{const p=calls.find(c=>c.method==='thread/start').params;assert.equal(p.sandbox,undefined);assert.equal(p.approvalPolicy,undefined);assert.deepEqual(require('../codex-models.cjs').cached().models,['gpt-6-astra']);}
  }finally{clearTimeout(timer);if(old===undefined)delete process.env.EXECUTABLE_CODEX_BIN;else process.env.EXECUTABLE_CODEX_BIN=old;fs.rmSync(root,{recursive:true,force:true});}
 });

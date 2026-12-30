@@ -190,6 +190,49 @@ class Installer(unittest.TestCase):
         self.assertIn("agentic-flow set-up on", out)             # it did go through the install
         self.assertTrue([c for c in self.calls if c[0] == "git" and "pull" in c], self.calls)
 
+    def test_install_and_update_report_only_preserve_existing_bot_and_no_cloud_opt_in(self):
+        # Actual installer/update entry points; synthetic project inventory and no external commands.
+        project = {"repo": str(self.base / "existing"), "bot": "existing-bot", "space_id": "existing-tracker"}
+        (self.base / "existing").mkdir()
+        self.afp.af.save({"projects": {"Example": project}})
+        item = {"name": "Example", "path": project["repo"], "state": "unenrolled", "reason": "missing marker",
+                "registered_name": "Example", "project_id": "fixture-project", "host": "local"}
+        with mock.patch.object(self.afp.rec, "orca_setups", return_value=([], None)), \
+             mock.patch.object(self.afp.rec, "audit", return_value=[item]), \
+             mock.patch.object(self.afp, "cmd_project_setup") as convert, \
+             mock.patch.object(self.afp.rec, "cloud_capability") as cloud:
+            for command in (lambda: self.install(), lambda: self.run_cmd(self.afp.cmd_update, cmd="update", yes=True)):
+                rc, output = command()
+                self.assertEqual(rc, 0, output)
+                self.assertIn("Example (", output)
+                self.assertIn("Report only", output)
+                self.assertIn("Native chat, Run now, saved-session restore and unwrapped automations are unmanaged", output)
+                saved = self.afp.af.saved()
+                self.assertEqual(saved["projects"]["Example"], project)
+                self.assertFalse(saved.get("project_reconciliation", {}).get("decisions"))
+                self.assertEqual(self.afp.af.load()["host_capacity"]["mode"], "report")
+            convert.assert_not_called()
+            cloud.assert_not_called()
+
+    def test_existing_ambiguous_settings_hold_install_and_update_without_writes(self):
+        config = self.afp.af.config_path()
+        for raw in (
+            b'{"projects":{"Example":{"scheduled_host_precheck":true,"scheduled_host_precheck":false}}}',
+            b'{"projects":{"Example":{"scheduled_host_precheck":false,"scheduled_host_precheck":true}}}',
+            b'{"projects":{"Example":{"scheduled_host_precheck":true}',
+        ):
+            for command in (lambda: self.install(), lambda: self.run_cmd(self.afp.cmd_update, cmd="update", yes=True)):
+                with self.subTest(raw=raw, command=command):
+                    config.write_bytes(raw)
+                    before = config.stat()
+                    self.calls.clear()
+                    rc, output = command()
+                    self.assertNotEqual(rc, 0, output)
+                    self.assertIn("Existing settings could not be loaded safely", output)
+                    self.assertEqual(config.read_bytes(), raw)
+                    self.assertEqual(config.stat().st_mtime_ns, before.st_mtime_ns)
+                    self.assertEqual(self.calls, [])
+
     def test_a_banner_that_raises_does_not_stop_the_install(self):
         import banner                                            # the module afp imports (setup/ is on its path)
         def broken(*a, **k):

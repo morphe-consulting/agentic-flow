@@ -81,6 +81,13 @@ function main() {
     console.log(pkg.version);
     return 0;
   }
+  // Match the existing launcher option removal on a COPY before any probes.
+  const command = [...args];
+  for (const flag of ['--directory', '--repo', '--ref']) take(command, flag);
+  if (command[0] === 'host-capacity') {
+    console.error('agentic-flow: host-capacity does not run through npm; use the installed afp command');
+    return 2;
+  }
   // A machine set up under the repository's earlier name keeps the clone it has.
   const earlier = path.join(os.homedir(), 'code', 'agentic-flow-process');
   const usual = fs.existsSync(path.join(earlier, '.git')) ? earlier : path.join(os.homedir(), 'code', 'agentic-flow');

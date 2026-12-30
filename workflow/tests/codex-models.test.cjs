@@ -72,3 +72,46 @@ test('the review choice: a tier counts as Codex and is resolved; nothing chosen 
   assert.equal(reviewerChoice.codexDefault(env), 'gpt-7-sol');   // the default review tier is sol (decision 154)
   assert.equal(reviewerChoice.codexDefault({ CODEX_MODELS_CACHE: path.join(dir, 'none.json') }), m.FALLBACK.sol);
 });
+
+
+const {spawnSync} = require('node:child_process');
+function isolatedProbe() {
+  const dir=tmp(),home=path.join(dir,'home'),cache=path.join(dir,'explicit','models.json'),
+    oldState=path.join(dir,'old-state'),newState=path.join(dir,'new-state');
+  for(const p of [cache,path.join(oldState,'codex-models.json'),path.join(newState,'codex-models.json'),
+    path.join(home,'.local/state/executable-workflow/codex-models.json'),path.join(home,'.local/state/agentic-flow/codex-models.json')]){
+    fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,JSON.stringify({version:1,at:'sentinel',models:['sentinel']}));
+  }
+  const snap=()=>{const files=[];function visit(p){files.push([path.relative(dir,p)+'/',fs.statSync(p,{bigint:true}).mtimeNs]);for(const n of fs.readdirSync(p).sort()){const f=path.join(p,n),s=fs.lstatSync(f);if(s.isDirectory())visit(f);else files.push([path.relative(dir,f),fs.readFileSync(f,'hex'),fs.statSync(f,{bigint:true}).mtimeNs]);}}for(const p of [home,path.dirname(cache),oldState,newState])visit(p);return files;};
+  const env={...process.env,HOME:home,USERPROFILE:home,CODEX_MODELS_CACHE:cache,EXECUTABLE_STATE_DIR:oldState,AGENTIC_FLOW_STATE_DIR:newState};
+  delete env.NODE_TEST_CONTEXT;
+  return {dir,env,snap};
+}
+test('native cache-writing fixtures preserve inherited caller cache and state under each fallback',()=>{
+ for(const variant of ['explicit-cache','old-state','new-state','home','legacy-home']){
+  const f=isolatedProbe();try{
+   if(variant!=='explicit-cache')delete f.env.CODEX_MODELS_CACHE;
+   if(['new-state','home','legacy-home'].includes(variant))delete f.env.EXECUTABLE_STATE_DIR;
+   if(['home','legacy-home'].includes(variant))delete f.env.AGENTIC_FLOW_STATE_DIR;
+   if(variant==='legacy-home')fs.rmSync(path.join(f.env.HOME,'.local/state/agentic-flow'),{recursive:true});
+   const before=f.snap();
+   for(const [file,filter,count] of [['provider-startup.test.cjs',null,2],['continuity.test.cjs','real Codex',3],['native-review.test.cjs',null,3]]){
+    const args=['--test','--test-reporter=tap',...(filter?['--test-name-pattern',filter]:[]),path.join(__dirname,file)];
+    const r=spawnSync(process.execPath,args,{env:f.env,encoding:'utf8',timeout:90000});
+    assert.equal(r.status,0,variant+' '+file+' '+r.stderr+'\n'+r.stdout);
+    assert.match(r.stdout,new RegExp('^# pass '+count+'$','m'));
+    assert.deepEqual(f.snap(),before,variant+' '+file+' wrote caller-owned sentinel');
+   }
+  }finally{fs.rmSync(f.dir,{recursive:true,force:true});}
+ }
+});
+test('isolated suite runner routes cache and state away from inherited paths and propagates test failures',()=>{
+ const f=isolatedProbe();try{
+  const before=f.snap(),file=path.join(f.dir,'probe.test.cjs');
+  fs.writeFileSync(file,`const test=require('node:test'),a=require('node:assert/strict'),fs=require('node:fs'),p=require('node:path');const m=require(${JSON.stringify(require.resolve('../codex-models.cjs'))});test('probe',()=>{const e=process.env;for(const k of ['HOME','CODEX_MODELS_CACHE','EXECUTABLE_STATE_DIR','AGENTIC_FLOW_STATE_DIR'])a.ok(![ ${Object.values(f.env).filter(v=>typeof v==='string'&&v.startsWith(f.dir)).map(v=>JSON.stringify(v)).join(',')} ].includes(e[k]),k);a.equal(e.EXECUTABLE_STATE_DIR,e.AGENTIC_FLOW_STATE_DIR);a.equal(m.remember(['fixture-test-model']),true);a.deepEqual(m.cached().models,['fixture-test-model']);fs.writeFileSync(p.join(e.EXECUTABLE_STATE_DIR,'probe'),'state');a.ok(fs.existsSync(e.CODEX_MODELS_CACHE));if(e.AFP_TEST_PROBE_FAIL==='yes')a.fail('expected failure');});`);
+  for(const fail of [false,true]){
+   const r=spawnSync(process.execPath,[path.join(__dirname,'isolate.cjs'),file],{env:{...f.env,AFP_TEST_PROBE_FAIL:fail?'yes':'no'},encoding:'utf8',timeout:90000});
+   assert.equal(r.status,fail?1:0,r.stderr+'\n'+r.stdout);assert.deepEqual(f.snap(),before);
+  }
+ }finally{fs.rmSync(f.dir,{recursive:true,force:true});}
+});

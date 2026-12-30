@@ -3,6 +3,14 @@
 What changed for someone who installs or updates. Decisions and their reasons are in
 `DECISIONS-2026-12-16.md`.
 
+## 2.2.0 (unreleased)
+
+**Machine capacity.** Adaptive weighted host admission keeps provider usage budgets separate from CPU, memory, swap, disk and I/O pressure, with a shared FIFO, bounded telemetry freshness, recovery hysteresis and optional exact-project concurrency caps. `afp host-capacity` reports headroom; the explicitly wrapped foreground command takes a lease. An optional durable non-interactive lifecycle holds unresolved launches instead of reclaiming them on a crash.
+
+**Existing projects.** `afp project reconcile` audits local repository enrollment on install/update and offers Convert, Defer or Exclude to an operator. Non-interactive reconciliation is report-only. Existing bot and tracker identities are preserved; optional Claude Cloud pilot preference is off by default and never launches cloud work.
+
+**Scheduled work.** Opted-in registered projects using the existing hours precheck get an instantaneous host-pressure hold before the existing hours, provider-quota and hotfix decisions. A precheck is not a reservation. Unmanaged native chat, Run now, saved-session restore and other unwrapped paths remain outside this cooperative gate. No native app modification or automatic launch is part of this release. Native Codex everyday defaults remain at medium effort, while explicit independent QA stays high.
+
 ## 2.1.0 (2026-12-23)
 
 **Releases.** A new install follows the `stable` branch, which moves only at a release. `afp update` says

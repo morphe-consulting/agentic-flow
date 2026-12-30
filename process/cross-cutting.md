@@ -205,6 +205,19 @@ everyone), read by the app with the signed-in user's details and checked by the 
   folders as needed. The pacer learns from these lines. When a daily number is reached, start no
   worker, do the bookkeeping, and end the report with "Daily worker budget reached: N of N".
 - **Hotfixes** are outside the per-run and per-day limits, and are logged with `hotfix` as the reason.
+  That exemption is for provider/run pacing only, not machine safety.
+- **Execution host admission.** The AI budget, project/workflow readiness, and execution capacity are
+  independent checks. Use fresh host telemetry and the shared adaptive weighted capacity policy in
+  `docs/HOST-CAPACITY.md` for new local work, including manually requested launches, hotfixes and restarts when their launch path is enrolled.
+  An eligible report is not an acquired lease: every new launch under an activated cooperating
+  policy must retain a verified lease for the real workload lifetime. If it cannot, queue and report
+  the integration gap. Report-only mode does not turn on native enforcement or stop existing work.
+  Native chat, Run now, saved-session restore and unwrapped paths remain unmanaged; report them
+  honestly and seek owner approval before enrolling a compatible path.
+  Respect the heavyweight lock, preserve running jobs, and retry new starts only
+  when sustained recovery permits. Optional Claude cloud work requires explicit project enrollment,
+  approved GitHub access and task eligibility, provider quota and independent review; the cloud
+  session ID/launch receipt is not an accepted delivery outcome.
 - **Fast tests before a worker stops (decision 119).** On the runner machine a Stop hook runs the
   repository's fast tests whenever a worker that changed files tries to finish on a working branch, and
   sends it back if they fail, at most 3 times. The command is the first line of `.agentic/fast-test` in

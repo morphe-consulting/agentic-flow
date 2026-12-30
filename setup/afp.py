@@ -7,12 +7,14 @@
     afp install --set KEY=VALUE    set one answer, e.g. --set tools.work_tracker=linear --set timezone=Europe/Madrid
     afp install --reconfigure      ask every question again, with the saved answers as defaults
     afp status                     what is installed, signed in and configured, and what is missing
-    afp update                     pull the latest process, then apply anything new
+    afp update [--yes]             pull the latest process; audit projects (report only with --yes)
     afp project setup [PATH] [--name N]   set a project's repository up: workflow, BMAD, fast tests, record it
     afp project add NAME [--space ID] [--bot NAME]    record a project (its tracker space and bot)
     afp project discover           pick projects from the work tracker's spaces
+    afp project reconcile [--yes]   audit local Orca/AFP repos; prompt for each unenrolled repo
     afp project list | remove NAME
     afp config show | get KEY | set KEY VALUE
+    afp host-capacity [--mode report]  diagnose host headroom; explicit enforcement requires a foreground command
     afp pace [--refresh|--json]    how fast the bots may start work now, and why (the pacer)
     afp overnight on|off|status    let the bots run outside working hours, until the next working day
     afp hours [--apply|--restore]  put the working-hours gate on this machine's automations (dry run by default)
@@ -24,6 +26,92 @@ Settings are saved per machine, outside the repository (afp config show prints w
 prints a token or key.
 """
 import sys
+
+
+def host_capacity_command(args):
+    """Dedicated raw argv boundary; never import setup/Orca/configuration first."""
+    import math
+    import os
+    import pathlib
+    import re
+
+    def error(message, status=2):
+        print("afp host-capacity: error: " + message, file=sys.stderr)
+        return status
+
+    if args in (["-h"], ["--help"]):
+        print("""usage: afp host-capacity [--mode report]
+       afp host-capacity --mode enforce [--project NAME] [--kind light|standard|heavy]
+                         [--wait SECONDS] -- COMMAND [ARG ...]
+
+report (default): sample this host. Runs nothing and reserves nothing;
+exit 0 does not promise admission.
+enforce: acquire a lease then run the foreground command in the current
+project directory. macOS/Linux, Python 3.12 or newer for enforce.
+Defaults: project manual, kind standard, wait 0 (one attempt).
+Exit: child status; 74 child returned 75; 75 deferred (not started);
+126 launch failed/outcome unknown; 128+N signal; 2 unsupported/usage.
+Use installed afp or an absolute Python/setup/afp.py path, not npm.""")
+        return 0
+    if sys.platform != "darwin" and not sys.platform.startswith("linux"):
+        return error("supported on macOS and Linux only")
+    allowed = {"--mode", "--project", "--kind", "--wait"}
+    options, child, separator = {}, [], False
+    i = 0
+    while i < len(args):
+        flag = args[i]
+        if flag == "--":
+            separator, child = True, args[i + 1:]
+            break
+        if flag not in allowed:
+            return error("unexpected argument before '--' (position %d)" % (i + 1))
+        if flag in options:
+            return error(flag + " may be given only once")
+        if i + 1 >= len(args) or args[i+1].startswith("-"):
+            return error(flag + " needs a value")
+        options[flag] = args[i+1]
+        i += 2
+    mode = options.get("--mode", "report")
+    if mode not in ("report", "enforce"):
+        return error("--mode must be report or enforce")
+    if mode == "report":
+        if separator or set(options) - {"--mode"}:
+            return error("report mode takes no other option and runs no command")
+        forwarded = ["--mode", "report"]
+    else:
+        if not separator or not child or not child[0]:
+            return error("enforce needs '--' followed by a command")
+        if sys.version_info < (3, 12):
+            return error("enforce needs Python 3.12 or later")
+        if options.get("--kind", "standard") not in ("light", "standard", "heavy"):
+            return error("--kind must be light, standard or heavy")
+        try:
+            if not 1 <= len(options.get("--project", "manual").encode("utf-8")) <= 1024:
+                raise ValueError()
+        except (UnicodeError, ValueError):
+            return error("--project must be 1 to 1024 bytes of UTF-8")
+        seconds = options.get("--wait", "0")
+        if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", seconds) or not math.isfinite(float(seconds)):
+            return error("--wait must be a finite number of seconds, 0 or more")
+        forwarded = args
+    clone = pathlib.Path(__file__).resolve().parent.parent
+    try:
+        # Every older npm launcher chdirs into this clone and may strip child
+        # flags. Even legacy global launchers lacking npm env markers are blocked.
+        if mode == "enforce" and pathlib.Path.cwd().resolve() == clone:
+            return error("enforce is not supported from the process clone root; use installed afp in a project directory")
+        governor = clone / "scripts" / "host_capacity.py"
+        if not governor.is_file():
+            return error("governor not found", 126)
+        os.execv(sys.executable, [sys.executable, "-B", str(governor), *forwarded])
+    except OSError:
+        return error("could not start the governor", 126)
+    return 126  # execv does not normally return
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["host-capacity"]:
+    sys.exit(host_capacity_command(sys.argv[2:]))
+
 if sys.argv[1:2] == ["workflow"] and "skills" in sys.argv[2:4]:
     # `skills check` writes nothing, also when the folder it checks is this checkout: no bytecode files
     # for the modules imported below, nor (through the environment) for the workflow command it runs.
@@ -32,7 +120,7 @@ if sys.argv[1:2] == ["workflow"] and "skills" in sys.argv[2:4]:
     import os
     sys.dont_write_bytecode = True
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
-import argparse, getpass, json, os, pathlib, platform, re, shlex, shutil, subprocess, sys, urllib.request
+import argparse, copy, getpass, json, os, pathlib, platform, re, shlex, shutil, subprocess, sys, urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -40,6 +128,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 import afp_lib as af  # noqa: E402
 sys.path.insert(0, str(HERE))
 import catalog as cat  # noqa: E402
+import reconcile as rec  # noqa: E402
 
 SYSTEM = af.SYSTEM
 OSNAME = {"Darwin": "macOS", "Linux": "Linux", "Windows": "Windows"}.get(SYSTEM, SYSTEM)
@@ -528,12 +617,23 @@ def show_banner():
         pass
 
 
+def install_settings():
+    """Never normalize an ambiguous or unreadable existing registry during setup."""
+    try:
+        return af.load(strict=True)
+    except Exception:
+        bad(f"Existing settings could not be loaded safely: {af.config_path()}. "
+            "Correct the settings file before install/update; it was left unchanged.")
+        return None
+
+
 def cmd_install(a):
     if getattr(a, "banner", True):                    # afp update sets it False: the banner opens an install only
         show_banner()
-    existing = af.saved()
-    cfg = af.load()
-    fresh = existing is None
+    cfg = install_settings()
+    if cfg is None:
+        return 1
+    fresh = not af.config_path().exists()
     yes = a.yes
     if a.answers:
         cfg = af.merge(cfg, json.loads(pathlib.Path(a.answers).read_text()))
@@ -631,6 +731,8 @@ def cmd_install(a):
        + (f"{cfg['limits'].get('daily_workers')} workers a day, {cfg['limits'].get('workers_per_run')} per run (fixed)"
         if cfg['limits'].get('worker_limits') == 'static'
         else "workers per day and per run set by the pacer from the usage left"))
+    say("  Adaptive host capacity preference: " + cfg["host_capacity"]["mode"] +
+        " (machine-wide admission must be verified separately; this setup does not activate enforcement).")
 
     # 3. command-line tools
     head("3. Command-line tools")
@@ -737,7 +839,7 @@ def cmd_install(a):
         steps += [
             "Open Orca and sign in. Settings > Accounts: add your Claude account(s) and Codex; turn on "
             "\"Switch accounts automatically\".",
-            "For each project: Bots > + > New bot. In the bot's chat say:  Read SETUP.md in the process repository at "
+            "For each existing project use its existing bot; create a new bot only for a genuinely new project. In its chat say:  Read SETUP.md in the process repository at "
             f"{REPO} and carry it out for this project.",
             "Add each bot's connectors (the list above):  afp connectors  walks through them again.",
             "When a project's automations exist:  python3 scripts/apply-hours.py  (dry run), then  --apply.",
@@ -746,6 +848,93 @@ def cmd_install(a):
     steps.append("Check everything at any time:  afp status")
     for i, s in enumerate(steps, 1):
         say(f"  {i}. {s}")
+    # Ordinary installer/update defaults are not permission to convert a project or start cloud work.
+    reconcile_projects(cfg, interactive=getattr(a, "reconcile_interactive",
+                                                INTERACTIVE and not yes and not a.answers))
+    return 0
+
+
+def reconcile_projects(cfg, interactive):
+    """Inspect setup identities, then offer explicit per-project actions on this host only."""
+    head("Project enrollment audit")
+    if cfg["tools"]["dev_tooling"] != "agentic-flow":
+        warn("Agentic Flow is not this host's chosen development workflow; no conversion offered.")
+        interactive = False
+    rows, warning = rec.orca_setups(cfg, af.orca)
+    if warning:
+        warn(warning)
+    items = rec.audit(cfg, rows)
+    audited_projects = copy.deepcopy(cfg["projects"])
+    if not items:
+        say("  No local project records found. This says nothing about paired remote hosts.")
+    say("  This audit covers the installer's host only. Repeat on every worker host; "
+        "a valid marker and AFP registration are not proof of bot runtime enforcement.")
+    say("  Native chat, Run now, saved-session restore and unwrapped automations are unmanaged; "
+        "no automatic native launch control or bot conversion is implied. See docs/HOST-CAPACITY.md.")
+    if not interactive:
+        say("  Report only: run  afp project reconcile  at a terminal for per-project choices.")
+
+    def convert(item):
+        path = item["path"]
+        if item.get("host") != "local" or not rec.clean_primary_checkout(path):
+            warn("conversion deferred: checkout not clean or verified; review Git status and try again")
+            return None
+        name = item.get("registered_name")
+        if not name:
+            # The operator may bind a tracker-only registration, but a name match never grants authority.
+            name = ask(f"Name of the AFP project for {path} (choose the existing project name if binding it)",
+                       item["name"])
+            if not isinstance(name, str) or not name.strip():
+                return None
+        expected_names = {item["registered_name"]} if item.get("registered_name") else set()
+        identity = {"path": path, "name": name, "names": expected_names,
+                 "record": copy.deepcopy(audited_projects.get(name))}
+        selected = identity["record"]
+        if selected is not None:
+            registered = selected.get("repo")
+            if registered:
+                if rec._path(registered) != path:
+                    warn("that project name already belongs to another repository; nothing converted")
+                    return None
+            elif not confirm(f"Bind existing AFP project '{name}' (preserving its bot and tracker) to {path}?",
+                             False):
+                return None
+        try:
+            current = af.load(strict=True)
+        except (OSError, ValueError, TypeError, AttributeError):
+            warn("conversion deferred: registry cannot be read; rerun the audit")
+            return None
+        if not rec.registration_matches(current, identity) or not rec.clean_primary_checkout(path):
+            warn("conversion deferred: registration or checkout changed during prompts; rerun the audit")
+            return None
+        args = argparse.Namespace(path=path, name=name, yes=False, dev=None, space=None, bot=None,
+                                  reconcile_identity=identity)
+        if cmd_project_setup(args, current):
+            return None
+        try:
+            fresh = af.load(strict=True)
+        except (OSError, ValueError, TypeError, AttributeError):
+            warn("registration evidence unavailable after setup; review the setup receipt")
+            return None
+        registered = {n for n, project in fresh["projects"].items() if rec._path(project.get("repo")) == path}
+        if registered != {name}:
+            warn("registration identity changed during setup; review the setup receipt")
+            return None
+        cfg.clear()
+        cfg.update(fresh)
+        if rec.inspect_repository(path)["marker"] != "valid":
+            warn("repository still lacks a valid enrollment marker; review its setup output")
+            return None
+        return name
+
+    labels = {"convert": "Convert (run the standard repository setup, then review changes)",
+              "defer": "Defer (ask next time)", "exclude": "Exclude this repository identity",
+              "pilot": "Opt in to a future Claude Cloud pilot (no launch)",
+              "confirm": "I authorize this repository for the future pilot"}
+    rec.reconcile(cfg, items, interactive=interactive,
+                  choose=lambda question, options, default: choose(question, options, default, labels=labels),
+                  convert=convert, persist=af.save, cloud_check=rec.cloud_capability, say=say,
+                  reload_config=lambda: af.load(strict=True))
     return 0
 
 
@@ -887,6 +1076,8 @@ def cmd_status(a):
 
 
 def cmd_update(a):
+    if install_settings() is None:
+        return 1
     head("Pulling the latest process")
     git = lambda *args, **kw: run(["git", "-C", str(REPO), *args], **kw)
     branch = git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
@@ -917,7 +1108,13 @@ def cmd_update(a):
     if r.returncode:
         bad("git pull failed (local changes or a diverged branch); fix that, then run  afp update  again")
         return 1
-    workflow_models(workflow_home(af.load())[0], refresh=True, quiet=True)   # newest Codex versions, best effort
+    cfg = install_settings()
+    if cfg is None:
+        return 1
+    workflow_models(workflow_home(cfg)[0], refresh=True, quiet=True)   # newest Codex versions, best effort
+    # Updates have historically taken host defaults without questions. Reconciliation is separate:
+    # attended updates offer each project while an explicit --yes or non-TTY is report-only.
+    a.reconcile_interactive = INTERACTIVE and not getattr(a, "yes", False)
     a.yes = True; a.answers = None; a.set = None; a.reconfigure = False
     a.install_missing = getattr(a, "install_missing", False)
     a.banner = False
@@ -928,6 +1125,8 @@ def cmd_project(a):
     cfg = af.load(); saved = af.saved() or {}
     if a.action == "setup":
         return cmd_project_setup(a, cfg)
+    if a.action == "reconcile":
+        return reconcile_projects(cfg, INTERACTIVE and not a.yes)
     saved.setdefault("projects", {})
     if a.action == "list":
         for n, p in cfg["projects"].items():
@@ -1297,16 +1496,33 @@ def cmd_project_setup(a, cfg):
             warn("no .agentic/fast-test: the Stop hook stays off for this repository")
 
     head("Recording the project")
-    saved = af.saved() or {}
-    entry = saved.setdefault("projects", {}).get(name, cfg["projects"].get(name, {}))
+    identity = getattr(a, "reconcile_identity", None)
+    if identity is not None:
+        entry = copy.deepcopy(cfg["projects"].get(name, {}))
+    else:
+        saved = af.saved() or {}
+        entry = saved.setdefault("projects", {}).get(name, cfg["projects"].get(name, {}))
     entry["repo"] = str(repo)
     if a.space: entry["space_id"] = a.space
     if a.bot: entry["bot"] = a.bot
     if not entry.get("space_id") and cfg["tools"]["work_tracker"] == "clickup" and not yes:
         sp = ask("Its ClickUp space id (Enter to skip; afp project discover can find it)", "")
         if sp: entry["space_id"] = sp
-    saved["projects"][name] = entry
-    af.save(af.merge(af.load(), saved))
+    if identity is not None:
+        try:
+            latest_cfg = af.load(strict=True)
+        except (OSError, ValueError, TypeError, AttributeError):
+            bad("registry cannot be read; no registration written. Inspect setup changes before retrying.")
+            return 1
+        if name != identity["name"] or rec._path(str(repo)) != identity["path"] or not rec.registration_matches(latest_cfg, identity):
+            bad("registry changed during setup; no registration written. Inspect setup changes and rerun audit.")
+            return 1
+        # Write only the selected record into the fresh config; unrelated concurrent edits are retained.
+        latest_cfg["projects"][name] = entry
+        af.save(latest_cfg)
+    else:
+        saved["projects"][name] = entry
+        af.save(af.merge(af.load(), saved))
     ok(f"{name}: " + ", ".join(f"{k} {v}" for k, v in entry.items()))
     r = run(["git", "-C", str(repo), "status", "--porcelain"])
     if r.stdout.strip():
@@ -1475,18 +1691,20 @@ def main():
     i.add_argument("--set", action="append", metavar="KEY=VALUE", help="one answer, e.g. tools.work_tracker=linear")
     i.add_argument("--reconfigure", action="store_true", help="ask every question again")
     i.add_argument("--install-missing", action="store_true", help="install missing command-line tools without asking")
+    sub.add_parser("host-capacity", help="report host headroom or explicitly gate an owned foreground command")
     s = sub.add_parser("status", help="what is installed, signed in and configured")
     s.add_argument("--full", action="store_true", help="also check the bots and automations")
     u = sub.add_parser("update", help="git pull, then apply anything new")
     u.add_argument("--install-missing", action="store_true")
+    u.add_argument("--yes", "-y", action="store_true", help="report project enrollment only; no conversion prompts")
     u.add_argument("--channel", choices=["stable", "main"], help="follow releases (stable) or every merge (main) from now on")
     p = sub.add_parser("project", help="projects this machine runs")
-    p.add_argument("action", choices=["setup", "add", "list", "remove", "discover"])
+    p.add_argument("action", choices=["setup", "add", "list", "remove", "discover", "reconcile"])
     p.add_argument("name", nargs="?", help="project name (add/remove), or the repository path (setup)")
     p.add_argument("--space"); p.add_argument("--bot")
     p.add_argument("--name", dest="pname", help="setup: the project's name (default: the repository folder)")
     p.add_argument("--dev", choices=["claude", "codex"], help="setup: who builds by default in this repository")
-    p.add_argument("--yes", "-y", action="store_true", help="setup: accept every default")
+    p.add_argument("--yes", "-y", action="store_true", help="setup: accept every default; reconcile: report only")
     c = sub.add_parser("config", help="show or change the saved settings")
     c.add_argument("action", choices=["show", "get", "set"])
     c.add_argument("key", nargs="?"); c.add_argument("value", nargs="?")

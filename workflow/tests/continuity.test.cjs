@@ -1,4 +1,5 @@
 'use strict';
+require('./isolate.cjs');
 const test=require('node:test'),assert=require('node:assert/strict'),{spawnSync}=require('node:child_process');
 const context=require('../terminal/context.cjs'),core=require('../terminal/core.cjs');
 test('bounded context keeps original intent and both exact reasons across JSON reload',()=>{

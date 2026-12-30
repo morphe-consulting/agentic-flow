@@ -1833,7 +1833,7 @@ def globals_setup(writer):
     original=tomllib.loads(text)
     fallbacks=list(original.get('project_doc_fallback_filenames',[]))
     if 'CLAUDE.md' not in fallbacks:fallbacks.append('CLAUDE.md')
-    for key,value in [('model',codex_model('sol')),('model_reasoning_effort','high'),
+    for key,value in [('model',codex_model('sol')),('model_reasoning_effort','medium'),
                       ('project_doc_fallback_filenames',fallbacks),
                       ('project_doc_max_bytes',max(65536,original.get('project_doc_max_bytes',0)))]:
         text=set_toml(text,'',key,value)
