@@ -22,6 +22,7 @@ It has three parts:
 - [Set up a project](#set-up-a-project)
 - [Commands](#commands)
 - [Working hours and the pacer](#working-hours-and-the-pacer)
+- [Host capacity and project enrollment](#host-capacity-and-project-enrollment)
 - [Models](#models)
 - [What it does not do](#what-it-does-not-do)
 - [What is in this repository](#what-is-in-this-repository)
@@ -49,8 +50,10 @@ What the command does:
    set-up, `agentic-flow` (the development workflow).
 
 The npm package is only this launcher. Everything else is the clone, and `afp update` keeps it
-current. Any `afp` command also works through npx, for example
-`npx @morphe-consulting/agentic-flow status`.
+current. Most `afp` commands also work through npx, for example
+`npx @morphe-consulting/agentic-flow status`. Host capacity deliberately uses the installed
+`afp` command (Python 3.12+ for enforcement); npm must not change a foreground command's
+working directory or arguments.
 
 Without npm: clone the repository and run `./install.sh` (macOS, Linux, or Windows through WSL), or
 on Windows `powershell -ExecutionPolicy Bypass -File .\install.ps1`.
@@ -172,7 +175,7 @@ its own question or leaves no BMAD 7 install, the workflow does not know BMAD 7,
 installer may leave part of an install: look at `git status` and discard it before running set-up
 again.
 
-**2. The bot.** Create the project's bot in the agent runner, then say in its chat:
+**2. The bot.** Use the project's existing bot in the agent runner. Only create a bot for a genuinely new project. In its chat:
 
 > Read `SETUP.md` in the process repository at `<the clone's folder>` and carry it out for this project.
 
@@ -191,6 +194,9 @@ bot needs and how to add them.
 | `afp install` | The guided set-up again; `--reconfigure` asks every question again |
 | `afp config show` / `get KEY` / `set KEY VALUE` | Read or change a saved answer, for example `afp config set limits.worker_limits static` |
 | `afp project setup PATH --name NAME` | Set a repository up and record the project |
+| `afp project reconcile [--yes]` | Audit local repositories; attended Convert, Defer or Exclude. `--yes` reports only |
+| `afp host-capacity --mode report` | Adaptive host headroom, no launch or reservation |
+| `afp host-capacity --mode enforce --project NAME --kind standard --wait 45 -- COMMAND ARG...` | Explicit cooperating foreground admission and lease; use installed `afp` from the project, not npm |
 | `afp project add NAME --space ID --bot NAME` | Record a project without touching a repository |
 | `afp project discover` / `list` / `remove NAME` | Pick projects from the tracker; list them; forget one |
 | `afp connectors [PROJECT]` | Walk through each bot's connectors |
@@ -239,6 +245,22 @@ The rules these commands carry out are in `workflow/POLICY.md`, which every agen
 - **Dynamic or fixed.** With `limits.worker_limits` set to `dynamic` (the default) the pacer decides
   and there is no daily count. Set it to `static` to use `limits.daily_workers` and
   `limits.workers_per_run` as fixed numbers; the pacer then only pauses them.
+
+## Host capacity and project enrollment
+
+Host pressure and provider quotas are independent. The weighted host gate considers
+logical CPU count, load, memory reserve, swap growth, disk and available I/O pressure.
+Optional exact-project caps apply at the same lease admission point. New enrolled
+work defers when the host is saturated or evidence is uncertain; already-running
+work is not stopped. It supports native macOS/Linux (enforced launcher Python 3.12+).
+
+Start with `afp project reconcile --yes` and `afp host-capacity --mode report` on the
+actual execution host. Convert only a verified existing repository after confirming its
+identity; preserve its existing bot and tracker. Enroll one cooperating launch path
+and cap at a time. See [Host capacity](docs/HOST-CAPACITY.md) for setup, explicit
+foreground invocation, scheduled precheck, project caps and optional durable lease.
+Nothing here installs or modifies the native agent runner or automatically starts
+bots. Native chat, native Run now, restore and unwrapped automations remain unmanaged.
 
 ## The machine guard
 

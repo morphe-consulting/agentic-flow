@@ -74,14 +74,17 @@ class Provisioning(unittest.TestCase):
         self.assertEqual(d['limits']['session_timeout_min'],45)
     def test_global_preserves_integrations(self):
         (m.HOME/'.codex').mkdir(parents=True)
-        (m.HOME/'.codex/config.toml').write_text('model="old"\nnotify=["keep"]\n[plugins.example]\nenabled=true\n')
+        (m.HOME/'.codex/config.toml').write_text('model="old"\nmodel_reasoning_effort="high"\nnotify=["keep"]\n[plugins.example]\nenabled=true\n')
         (m.HOME/'.claude').mkdir()
         (m.HOME/'.claude/settings.json').write_text('{"model":"my-claude","voiceEnabled":true}')
         m.globals_setup(m.Writer())
         d=tomllib.loads((m.HOME/'.codex/config.toml').read_text())
         self.assertEqual(d['notify'],['keep']);self.assertTrue(d['plugins']['example']['enabled'])
-        self.assertEqual(d['model_reasoning_effort'],'high');self.assertRegex(d['model'],r'^gpt-[0-9.]+-sol$')   # the default tier Codex itself runs on (decision 154)
+        self.assertEqual(d['model_reasoning_effort'],'medium');self.assertRegex(d['model'],r'^gpt-[0-9.]+-sol$')   # ordinary native default, not independent QA
         self.assertEqual(json.loads((m.HOME/'.claude/settings.json').read_text())['model'],'my-claude')
+        before=(m.HOME/'.codex/config.toml').read_bytes()
+        m.globals_setup(m.Writer())
+        self.assertEqual((m.HOME/'.codex/config.toml').read_bytes(),before)
     def test_global_setup_keeps_the_registry_in_its_own_home(self):
         m.globals_setup(m.Writer())
         roots=json.loads((m.HOME/'.local/state/agentic-flow/install-roots.json').read_text())

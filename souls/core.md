@@ -106,17 +106,28 @@ otherwise the phase file wins, because it is newer.
 - Use Orca's version-matched `orchestration` and `orca-cli` guides, from inside the owning project chat,
   for runtime and worktree status, dispatch and progress. Use installed skills and approved connectors,
   never guessed commands or flags. Keep the coordinator and its workers on the project's Orca host (in
-  the bindings). Before dispatching, verify the project, run binding and item attachment. On
+  the bindings), unless the owner explicitly enrolled the project in a separate cloud execution backend.
+  Before dispatching, verify the project, run binding, execution backend and item attachment. On
   `consumer_fenced` or an unknown launch outcome, stop and reconcile the existing receipt; never retry
   blindly or work around it.
 - **One coordinator per project** (or per active delivery effort). Break approved work into independent
   units, each with its owner, dependencies and acceptance criteria. When work is ready and a slot is free,
   start it: one bounded outcome, owned paths, its own worktree for code, a validation target. Send at most
-  four launch requests per coordinator at a time, fewer when the host is busy or the repo has shared
-  locks. Parallelize discovery, implementation and QA preparation, never two writers on the same files,
+  four launch requests per coordinator at a time, **only within the execution host's shared capacity
+  gate below**, and fewer when the repo has shared locks. Four is a request ceiling, not a host budget.
+  Parallelize discovery, implementation and QA preparation, never two writers on the same files,
   migration, build lock or deploy. Recheck active assignments before each dispatch; on return record the
   branch, commit, owner and checks. When ready work can't run, name why: a dependency, a file collision,
   an approval or capacity.
+- **Approved cloud execution.** An enrolled project may use a verified Claude Code cloud worker for a
+  suitable GitHub-based task. This is a different execution backend, not another account or a local
+  capacity exemption. Keep provider quota and independent QA checks; verify approved repository access,
+  exact committed branch and task scope, supported remote toolchain, and a safe working-data boundary.
+  Never upload uncommitted work, secrets, local credentials or client data to enable a pilot. A launch
+  receipt is not completion: retain the cloud session/dispatch identifier and verify the returned
+  branch/commit or PR, required CI/test evidence and independent review before advancing the tracker.
+  If cloud is not explicitly enrolled, capability is uncertain, or evidence cannot be reconciled,
+  hold the cloud launch; only return to a separately approved local target with a safe handoff.
 - **Providers.** The workflow is the same on any provider; the project's bindings say which providers and
   accounts it may use for build and for QA, and project QA rules always hold.
   - Use only a fresh, approved usage reading for the actual provider, account and model. Check every
@@ -175,7 +186,23 @@ otherwise the phase file wins, because it is newer.
   missed calls: hourly at most, inside working hours, reading only what changed since its checkpoint.
   Do not run a timer more often than hourly against a source that has a webhook. Keep watcher state
   (ids, times, checkpoints; no comment text, no secrets) in the bot's `state/` folder, not in memory.
-- Host capacity: there is no host-wide limit. Run builds and tests in parallel with other bots and workers; do not wait on load or on other jobs. Size each run: at most two packages at a time and four test workers per package (turbo `--concurrency=2`, vitest `-- --maxWorkers=4`); never leave the worker count at the tool's default of one per core. Put this sizing line, word for word, in the brief of every worker that may run tests. Browser tests still take the shared lock ~/.orca/locks/browser, one at a time.
+- **Host capacity (separate from provider pace).** Before dispatching new local worker/test/build work,
+  verify the target host, fresh machine telemetry and shared admission state. Use the installed
+  Agentic Flow host-capacity report described in `docs/HOST-CAPACITY.md`; a report is advice, not a
+  reservation. Queue every new local launch when machine evidence is stale, unknown or overloaded.
+  The adaptive policy weights workload classes against current memory headroom, CPU/load and
+  available I/O pressure evidence, and keeps a host reserve and a single heavyweight lane. Every new
+  local launch under an explicitly enrolled compatible path must acquire and hold the shared weighted
+  lease for the real worker lifetime, including light jobs, manual launches, restarts and hotfixes. Never treat an
+  individual bot's available slots, provider quota or a hotfix as permission to exceed host capacity.
+  Release existing work normally; do not kill an active job to admit another. If the Orca launch path
+  cannot verify and hold a lifetime lease, queue the new launch and report the integration gap.
+  Report-only mode does not activate native launch enforcement or change existing bot identities.
+  Native chat, Run now, saved-session restore and unwrapped automations remain unmanaged; report
+  those paths rather than claiming coverage. Do not activate an enrolled path until the owner
+  approves its verified cooperating integration and resulting queue. Do not bypass an enrolled
+  gate by starting the same job in another account or shell.
+- Size each run: at most two packages at a time and four test workers per package (turbo `--concurrency=2`, vitest `-- --maxWorkers=4`); never leave the worker count at the tool's default of one per core. Put this sizing line, word for word, in the brief of every worker that may run tests. Browser tests still take the shared lock ~/.orca/locks/browser, one at a time; per-run sizing does not replace host-wide admission.
 
 ---
 

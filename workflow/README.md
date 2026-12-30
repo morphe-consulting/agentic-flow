@@ -38,6 +38,8 @@ bot as draft PRs.
 ## Defaults
 
 - Both Claude and Codex can implement.
+- `globals` sets the ordinary native Codex default to the newest Sol model at medium effort.
+  Explicit independent QA, grooming and hard-tier work retain their existing high-effort requests and overrides.
 - Independent code QA uses a fresh, read-only Codex session: the newest sol model, high effort (`afp workflow models` changes it).
 - QA falls back to a fresh Claude/Opus high-effort review only when Codex is unavailable.
   Rejections and malformed reviews never trigger provider switching.

@@ -1,3 +1,4 @@
+require('./isolate.cjs');
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {spawn}=require('node:child_process');
@@ -26,7 +27,7 @@ const fs=require('fs');require('node:readline').createInterface({input:process.s
   fs.writeFileSync(sdk,`import fs from 'node:fs';export function query({options}){if(Object.keys(options.env).some(k=>k.startsWith('BMAD_LOOP_')))throw Error('Child lifecycle leaked');const q=(async function*(){fs.writeFileSync(${JSON.stringify(artifact)},JSON.stringify({provider:'claude',review:'fixture'}));yield {type:'result',subtype:'success',is_error:false,session_id:'claude-fixture',result:'Review artifact: '+${JSON.stringify(artifact)}};})();q.close=()=>{};return q;}`);
   fs.writeFileSync(preload,`const M=require('module'),original=M._resolveFilename;M._resolveFilename=function(request,...args){return request==='@anthropic-ai/claude-agent-sdk'?${JSON.stringify(sdk)}:original.call(this,request,...args);};`);
   const runDir=path.join(root,'run');fs.mkdirSync(runDir);
-  const child=spawn(process.execPath,[path.resolve(__dirname,'../terminal/loop-review.cjs'),'Review fixture'],{cwd:root,env:{...process.env,NODE_OPTIONS:'--require '+preload,EXECUTABLE_CODEX_BIN:bin,EXECUTABLE_STATE_DIR:path.join(root,'state'),BMAD_LOOP_RUN_DIR:runDir,BMAD_LOOP_TASK_ID:'fixture-task'},stdio:['ignore','pipe','pipe']});
+  const child=spawn(process.execPath,[path.resolve(__dirname,'../terminal/loop-review.cjs'),'Review fixture'],{cwd:root,env:{...process.env,NODE_OPTIONS:'--require '+preload,EXECUTABLE_CODEX_BIN:bin,EXECUTABLE_STATE_DIR:path.join(root,'state'),AGENTIC_FLOW_STATE_DIR:path.join(root,'state'),CODEX_MODELS_CACHE:path.join(root,'state','codex-models.json'),BMAD_LOOP_RUN_DIR:runDir,BMAD_LOOP_TASK_ID:'fixture-task'},stdio:['ignore','pipe','pipe']});
   let output='';child.stdout.on('data',b=>output+=b);child.stderr.on('data',b=>output+=b);
   const timer=setTimeout(()=>child.kill('SIGKILL'),15000);
   let poll;if(scenario==='interrupt')poll=setInterval(()=>{if(fs.existsSync(ready)){clearInterval(poll);child.kill('SIGINT');}},20);

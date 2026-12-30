@@ -47,6 +47,13 @@ DEFAULTS = {
     # command patterns it must never stop.
     "guard": {"workspaces": ["~/orca/workspaces"], "leftover_minutes": 30, "idle_minutes": 30, "keep": []},
     "projects": {},                  # "<Project>": {"space_id": "...", "bot": "..."}
+    # Decisions are keyed by canonical local checkout path and carry the Orca project identity.
+    "project_reconciliation": {"decisions": {}},
+    # Report is the safe migration default; an owner may enable enforcement once host-wide
+    # integration has been independently verified. Six is a ceiling, not a fixed worker count.
+    "host_capacity": {"mode": "report", "max_units": 6, "reserve_fraction": 0.20,
+                      "recovery_seconds": 30, "freshness_seconds": 10, "disk_reserve_gib": 10,
+                      "mac_io_tps_limit": None, "project_caps": {}, "durable_lifecycle": False},
     "limits": {"reserve_percent": 15, "active_projects": 7,
                "worker_limits": "dynamic",   # dynamic: the pacer sets workers per day and per run; static: the two below
                "daily_workers": 6, "workers_per_run": 2,
@@ -127,16 +134,34 @@ def merge(base, over):
     return out
 
 
-def load():
-    """This machine's settings, with the defaults filled in."""
+def _unique_settings_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate configuration object key")
+    return result
+
+
+def load(*, strict=False, require_present=False):
+    """Load settings with defaults; require_present also rejects a missing file."""
     p = config_path()
     try:
-        saved = json.loads(p.read_text(encoding="utf-8"))
+        saved = json.loads(p.read_text(encoding="utf-8"),
+                           object_pairs_hook=_unique_settings_object if strict else None)
     except FileNotFoundError:
+        if require_present or (strict and p.is_symlink()):
+            raise
         saved = {}
     except Exception as e:
+        if strict:
+            raise
         print(f"warning: {p} is not valid JSON ({e}); using defaults", file=sys.stderr)
         saved = {}
+    if strict:
+        if not isinstance(saved, dict):
+            raise ValueError("registry settings must be an object")
+        projects = saved.get("projects", {})
+        if not isinstance(projects, dict) or not all(isinstance(value, dict) for value in projects.values()):
+            raise ValueError("registry projects must be objects")
     return renamed(merge(DEFAULTS, saved))
 
 
