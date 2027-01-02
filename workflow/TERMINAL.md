@@ -155,8 +155,8 @@ until reconciliation; they are never automatically replayed. Switching
 providers sends bounded task/phase context and requires the new agent to inspect
 the current project. This is a handoff, not transfer of provider-internal reasoning.
 
-QA uses a fresh Codex/Astra high-effort session, then a fresh Claude/Opus high-effort
-session only on Codex availability failure. Claude QA exposes only Read/Glob/Grep;
+QA runs `qa-runner.cjs`: a fresh Codex and a fresh Grok high-effort pass (both must approve), each replaced by a fresh Claude/Opus high-effort
+session only on that provider's availability failure. (The engine's own claude/codex implementation routing is unchanged.) Claude QA exposes only Read/Glob/Grep;
 review prompts need exact diff and test evidence. The terminal supplies its captured
 before/after diff. `CODEX_MODEL_VERIFY` and `CLAUDE_MODEL_VERIFY` override review
 models. Rejection, malformed output, or missing evidence cannot become approval by

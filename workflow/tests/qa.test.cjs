@@ -8,10 +8,31 @@ const {spawnSync}=require('node:child_process');
 const crypto=require('node:crypto');
 const core=require('../terminal/core.cjs');
 
+// Fake Grok CLI (the real one is never launched). Existing single-reviewer tests get an approving Grok.
+function fakeGrok(root,behavior='approve',{record}={}) {
+ const bin=path.join(root,'grok');
+ fs.writeFileSync(bin,`#!/usr/bin/env node
+const fs=require('fs'),a=process.argv.slice(2),b=${JSON.stringify(behavior)};
+const need=['--sandbox','--always-approve','--output-format','--no-memory','--disable-web-search','--no-subagents','-m','--reasoning-effort','--prompt-file'];
+if(need.some(f=>!a.includes(f))||a[a.indexOf('--sandbox')+1]!=='read-only'||a[a.indexOf('--output-format')+1]!=='json'||process.env.EXECUTABLE_QA_SESSION!=='1'||Object.keys(process.env).some(k=>k.startsWith('BMAD_LOOP_')))process.exit(8);
+const prompt=fs.readFileSync(a[a.indexOf('--prompt-file')+1],'utf8');
+${record?`fs.writeFileSync(${JSON.stringify(record)},JSON.stringify({prompt,args:a}));`:''}
+const out=t=>console.log(JSON.stringify({text:t,stopReason:'end_turn',usage:{inputTokens:1,outputTokens:2}}));
+if(b==='approve')out('@@VERDICT@@: APPROVE');
+else if(b==='malformed')out('not a verdict');
+else if(b==='nonend')console.log(JSON.stringify({text:'@@VERDICT@@: APPROVE',stopReason:'max_tokens'}));
+else if(b==='nonzero'){console.log(JSON.stringify({text:'@@VERDICT@@: APPROVE',stopReason:'end_turn'}));process.exit(1);}
+else if(b==='unavailable'){console.error('Error: not logged in');process.exit(1);}
+else if(b==='bwrap'){console.error('grok: bubblewrap (bwrap) is required for the read-only sandbox');process.exit(1);}
+else if(b.startsWith('reject:'))out(b.slice(7).replaceAll('\\\\n','\\n'));
+`);
+ fs.chmodSync(bin,0o755);return bin;
+}
 function injectedReview(bytes, {historical=false, status=0, runError, fsOverride, inspectInput}={}) {
  const source=fs.readFileSync(require.resolve('../qa-runner.cjs'),'utf8').replace(/^#![^\n]*\n/,'');
  const module={exports:{}};
  const inject=name=>name==='node:fs'&&fsOverride?fsOverride:name==='node:child_process'?{spawnSync:(_bin,args,options)=>{
+  if(args.includes('--prompt-file'))return {status:0,stdout:JSON.stringify({text:'@@VERDICT@@: APPROVE',stopReason:'end_turn'})};
   inspectInput?.(options.input);
   assert.ok(args.includes('--output-last-message'),'completed failure must not launch fallback');
   if(bytes!==null)fs.writeFileSync(args[args.indexOf('--output-last-message')+1],bytes);
@@ -134,7 +155,7 @@ test('failed CLI receipt is private and never prints raw reviewer text',()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'qa-private-'));
  try{const bin=path.join(root,'codex'),out=path.join(root,'receipt.json');
  fs.writeFileSync(bin,`#!/usr/bin/env node\nconst fs=require('fs'),a=process.argv;fs.writeFileSync(a[a.indexOf('--output-last-message')+1],'private reviewer evidence');console.log(JSON.stringify({type:'turn.completed'}));`);fs.chmodSync(bin,0o755);
- const r=spawnSync(process.execPath,[require.resolve('../qa-runner.cjs'),out,'fixture'],{env:{...process.env,EXECUTABLE_CODEX_BIN:bin},encoding:'utf8'});
+ const r=spawnSync(process.execPath,[require.resolve('../qa-runner.cjs'),out,'fixture'],{env:{...process.env,EXECUTABLE_CODEX_BIN:bin,EXECUTABLE_GROK_BIN:fakeGrok(root)},encoding:'utf8'});
  assert.equal(r.status,1);assert.equal(r.stdout,'invalid_review_verdict\n');assert.ok(!r.stderr.includes('private reviewer evidence'));assert.equal(fs.statSync(out).mode&0o777,0o600);assert.equal(JSON.parse(fs.readFileSync(out)).diagnostic.raw_text,'private reviewer evidence');
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
@@ -173,7 +194,7 @@ fs.writeFileSync(last,${JSON.stringify(mode==='approve'?'@@VERDICT@@: APPROVE':m
 console.log(JSON.stringify({type:${JSON.stringify(mode==='failed'?'turn.failed':'turn.completed')}}));
 process.exit(${mode==='failed'?1:0});\n`);
    fs.chmodSync(bin,0o755);
-   const result=review('Review the fixture',{...process.env,EXECUTABLE_CODEX_BIN:bin,
+   const result=review('Review the fixture',{...process.env,EXECUTABLE_CODEX_BIN:bin,EXECUTABLE_GROK_BIN:fakeGrok(root),
       BMAD_LOOP_TASK_ID:'parent-task',BMAD_LOOP_RUN_DIR:'/parent/run',BMAD_LOOP_EVENTS_DIR:'/parent/events'});
    assert.equal(result.is_error,!['approve','reject'].includes(mode));
    if(mode==='reject')assert.equal(result.verdict,'REQUEST_CHANGES');
@@ -198,7 +219,7 @@ if(a[a.indexOf('--tools')+1]!=='Read,Glob,Grep'||!a.includes('dontAsk'))process.
 fs.writeFileSync(${JSON.stringify(called)},'called');
 console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,result:'@@VERDICT@@: APPROVE'}));`);
   fs.chmodSync(codex,0o755);fs.chmodSync(claude,0o755);
-  const r=review('fixture',{...process.env,EXECUTABLE_CODEX_BIN:codex,EXECUTABLE_CLAUDE_BIN:claude});
+  const r=review('fixture',{...process.env,EXECUTABLE_CODEX_BIN:codex,EXECUTABLE_CLAUDE_BIN:claude,EXECUTABLE_GROK_BIN:fakeGrok(root)});
   assert.equal(fs.existsSync(called),mode==='unavailable');
   if(mode==='unavailable'){assert.equal(r.provider,'claude');assert.equal(r.verdict,'APPROVE');assert.equal(r.fallback_reason,'codex_unavailable');}
  }finally{fs.rmSync(root,{recursive:true,force:true});}
@@ -208,7 +229,109 @@ for(const text of ['@@VERDICT@@: REQUEST_CHANGES','malformed'])test('completed Q
  try{const bin=path.join(root,'codex');fs.writeFileSync(bin,`#!/usr/bin/env node
 const fs=require('fs'),a=process.argv;fs.writeFileSync(a[a.indexOf('--output-last-message')+1],${JSON.stringify(text)});
 console.log(JSON.stringify({type:'error',message:'rate limit'}));console.log(JSON.stringify({type:'turn.completed'}));`);fs.chmodSync(bin,0o755);
- const r=review('fixture',{...process.env,EXECUTABLE_CODEX_BIN:bin,EXECUTABLE_CLAUDE_BIN:'/must-not-launch-claude'});
+ const r=review('fixture',{...process.env,EXECUTABLE_CODEX_BIN:bin,EXECUTABLE_CLAUDE_BIN:'/must-not-launch-claude',EXECUTABLE_GROK_BIN:fakeGrok(root)});
  assert.equal(r.provider,'codex');assert.equal(r.fallback_reason,null);assert.equal(r.is_error,text==='malformed');if(text!=='malformed')assert.equal(r.verdict,'REQUEST_CHANGES');
  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+// ---- Second provider: one Codex pass and one Grok pass, both must approve ----
+function dual({codex='approve',grok='approve',claude,record,env={}}={}) {
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'qa-dual-'));
+ try{
+  const cbin=path.join(root,'codex');
+  const text=codex==='approve'?'@@VERDICT@@: APPROVE':codex;
+  fs.writeFileSync(cbin,`#!/usr/bin/env node
+const fs=require('fs'),a=process.argv;${record?`fs.writeFileSync(${JSON.stringify(record.codex)},fs.readFileSync(0,'utf8'));`:''}
+fs.writeFileSync(a[a.indexOf('--output-last-message')+1],${JSON.stringify(text)});
+console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:3}}));`);fs.chmodSync(cbin,0o755);
+  const e={...process.env,EXECUTABLE_CODEX_BIN:cbin,EXECUTABLE_GROK_BIN:fakeGrok(root,grok,{record:record?.grok}),EXECUTABLE_CLAUDE_BIN:'/must-not-launch-claude',...env};
+  if(claude){const c=path.join(root,'claude');fs.writeFileSync(c,`#!/usr/bin/env node\nconsole.log(JSON.stringify({type:'result',subtype:'success',is_error:false,result:${JSON.stringify(claude)}}));`);fs.chmodSync(c,0o755);e.EXECUTABLE_CLAUDE_BIN=c;}
+  return review('fixture',e);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+}
+const finding=(body,ref)=>`${body}\n@@FINDINGS@@ ${JSON.stringify({version:1,findings:[{evidence:body,refs:[ref]}]})}`;
+test('both approve: overall APPROVE with two recorded passes',()=>{
+ const r=dual();assert.equal(r.is_error,false);assert.equal(r.verdict,'APPROVE');assert.equal(r.result,'@@VERDICT@@: APPROVE');assert.equal(verdict(r.result),'APPROVE');
+ assert.deepEqual(r.passes.map(p=>[p.provider,p.verdict,p.fallback_reason]),[['codex','APPROVE',null],['grok','APPROVE',null]]);
+ assert.equal(r.passes[1].model,'grok-4.7');assert.deepEqual(r.passes[1].usage,{inputTokens:1,outputTokens:2});assert.equal(r.provider,'codex');
+});
+test('Codex alone rejecting rejects overall',()=>{
+ const r=dual({codex:finding('Codex defect.','a.js:1')+'\n@@VERDICT@@: REQUEST_CHANGES'});
+ assert.equal(r.verdict,'REQUEST_CHANGES');assert.ok(core.qaFindings(r.result));assert.equal(r.passes[0].verdict,'REQUEST_CHANGES');assert.equal(r.passes[1].verdict,'APPROVE');
+});
+test('Grok alone rejecting rejects overall',()=>{
+ const r=dual({grok:'reject:'+finding('Grok defect.','b.js:2')+'\\n@@VERDICT@@: REQUEST_CHANGES'});
+ assert.equal(r.verdict,'REQUEST_CHANGES');assert.equal(core.qaFindings(r.result)[0].evidence,'Grok defect.');assert.equal(r.passes[1].verdict,'REQUEST_CHANGES');
+});
+test('both rejecting merges every finding into one valid structured result',()=>{
+ const r=dual({codex:finding('Codex defect.','a.js:1')+'\n@@VERDICT@@: REQUEST_CHANGES',grok:'reject:'+finding('Grok defect.','b.js:2')+'\\n@@VERDICT@@: REQUEST_CHANGES'});
+ assert.equal(r.verdict,'REQUEST_CHANGES');assert.equal(verdict(r.result),'REQUEST_CHANGES');
+ assert.deepEqual(core.qaFindings(r.result).map(f=>[f.evidence,f.refs]),[['Codex defect.',['a.js:1']],['Grok defect.',['b.js:2']]]);
+ assert.equal(r.result.split('\n').filter(x=>x.startsWith('@@FINDINGS@@')).length,1);
+});
+test('HALT_REWORK beats REQUEST_CHANGES and halt reason follows priority',()=>{
+ const halt=(reason,body,ref)=>finding(body,ref)+`\n@@HALT_REASON@@: ${reason}\n@@VERDICT@@: HALT_REWORK`;
+ let r=dual({codex:finding('Plain defect.','a.js:1')+'\n@@VERDICT@@: REQUEST_CHANGES',grok:'reject:'+halt('budget','Budget.','b.js:1').replaceAll('\n','\\n')});
+ assert.equal(r.verdict,'HALT_REWORK');assert.equal(r.haltReason,'budget');assert.equal(verdict(r.result),'HALT_REWORK');assert.equal(core.qaFindings(r.result).length,2);
+ r=dual({codex:halt('owner_decision','Owner.','a.js:1'),grok:'reject:'+halt('budget','Budget.','b.js:1').replaceAll('\n','\\n')});assert.equal(r.haltReason,'owner_decision');
+ r=dual({codex:halt('budget','Budget.','a.js:1'),grok:'reject:'+halt('uncertain_effects','Effects.','b.js:1').replaceAll('\n','\\n')});assert.equal(r.haltReason,'uncertain_effects');
+ r=dual({codex:halt('uncertain_effects','Effects.','a.js:1'),grok:'reject:'+halt('safety','Safe.','b.js:1').replaceAll('\n','\\n')});assert.equal(r.haltReason,'safety');assert.equal(verdict(r.result),'HALT_REWORK');
+});
+test('a legacy marker-free rejection is preserved as a finding body',()=>{
+ const r=dual({codex:'Legacy defect.\n@@VERDICT@@: REQUEST_CHANGES',grok:'reject:'+finding('Grok defect.','b.js:2').replaceAll('\n','\\n')+'\\n@@VERDICT@@: REQUEST_CHANGES'});
+ assert.deepEqual(core.qaFindings(r.result).map(f=>f.evidence),['Legacy defect.','Grok defect.']);
+});
+for(const mode of ['malformed','nonend','nonzero'])test(`Grok ${mode} output is never approval and never falls back`,()=>{
+ const r=dual({grok:mode,claude:'@@VERDICT@@: APPROVE'});
+ assert.equal(r.is_error,true);assert.equal(r.verdict,null);assert.equal(r.result,'');assert.equal(r.provider,'grok');assert.equal(r.fallback_reason,null);
+ assert.equal(r.passes.length,2);assert.equal(r.passes[1].provider,'grok');
+ assert.equal(core.recordReview(Object.assign(core.newTask('/f','f','build'),{stage:'qa'}),r),undefined);
+});
+test('Codex failure ends the review without running Grok',()=>{
+ const r=dual({codex:'garbage'});assert.equal(r.is_error,true);assert.equal(r.provider,'codex');assert.equal(r.passes.length,1);
+});
+for(const mode of ['unavailable','bwrap'])test(`Grok ${mode} falls back to fresh Claude for that pass only`,()=>{
+ const r=dual({grok:mode,claude:'@@VERDICT@@: APPROVE'});
+ assert.equal(r.is_error,false);assert.equal(r.verdict,'APPROVE');
+ assert.deepEqual(r.passes.map(p=>[p.provider,p.fallback_reason]),[['codex',null],['claude','grok_unavailable']]);
+ assert.equal(r.fallback_reason,'grok_unavailable');
+ if(mode==='bwrap')assert.equal(r.passes[1].fallback_detail,'grok_sandbox_requires_bubblewrap');
+});
+test('missing Grok binary falls back to Claude; the Claude pass can reject',()=>{
+ const r=dual({env:{EXECUTABLE_GROK_BIN:'/nonexistent/grok'},claude:'Claude defect.\n@@VERDICT@@: REQUEST_CHANGES'});
+ assert.equal(r.verdict,'REQUEST_CHANGES');assert.equal(r.passes[1].provider,'claude');assert.equal(r.passes[1].fallback_detail,'grok_not_installed');
+});
+test('Grok unavailable and Codex unavailable each fall back independently',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'qa-both-'));
+ try{const codex=path.join(root,'codex'),claude=path.join(root,'claude');
+ fs.writeFileSync(codex,`#!/usr/bin/env node\nconsole.log(JSON.stringify({type:'error',message:'not logged in'}));process.exit(1);`);
+ fs.writeFileSync(claude,`#!/usr/bin/env node\nconsole.log(JSON.stringify({type:'result',subtype:'success',is_error:false,result:'@@VERDICT@@: APPROVE'}));`);
+ fs.chmodSync(codex,0o755);fs.chmodSync(claude,0o755);
+ const r=review('fixture',{...process.env,EXECUTABLE_CODEX_BIN:codex,EXECUTABLE_CLAUDE_BIN:claude,EXECUTABLE_GROK_BIN:fakeGrok(root,'unavailable')});
+ assert.deepEqual(r.passes.map(p=>[p.provider,p.fallback_reason]),[['claude','codex_unavailable'],['claude','grok_unavailable']]);assert.equal(r.verdict,'APPROVE');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('blindness: neither prompt contains the other reviewer output; Grok gets env overrides',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'qa-blind-')),rec={codex:path.join(root,'c.txt'),grok:path.join(root,'g.json')};
+ try{
+ const r=dual({codex:finding('CODEX_SECRET_DEFECT.','a.js:1')+'\n@@VERDICT@@: REQUEST_CHANGES',grok:'reject:'+finding('GROK_SECRET_DEFECT.','b.js:1').replaceAll('\n','\\n')+'\\n@@VERDICT@@: REQUEST_CHANGES',record:rec,env:{GROK_MODEL_VERIFY:'grok-4.6',GROK_EFFORT_VERIFY:'low'}});
+ assert.equal(r.verdict,'REQUEST_CHANGES');
+ const c=fs.readFileSync(rec.codex,'utf8'),g=JSON.parse(fs.readFileSync(rec.grok,'utf8'));
+ assert.ok(!c.includes('GROK_SECRET_DEFECT')&&!g.prompt.includes('CODEX_SECRET_DEFECT'));
+ assert.ok(c.includes('fixture')&&g.prompt.includes('fixture'));
+ assert.equal(g.args[g.args.indexOf('-m')+1],'grok-4.6');assert.equal(g.args[g.args.indexOf('--reasoning-effort')+1],'low');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('project under a temp directory is not protected by the Grok sandbox: that pass uses Claude',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'qa-tmpproj-')),cwd=process.cwd();
+ try{process.chdir(root);const r=dual({claude:'@@VERDICT@@: APPROVE'});
+ assert.equal(r.passes[1].provider,'claude');assert.equal(r.passes[1].fallback_reason,'grok_unavailable');assert.match(r.passes[1].fallback_detail,/tmp/);
+ }finally{process.chdir(cwd);fs.rmSync(root,{recursive:true,force:true});}
+});
+test('Grok narration ahead of an exact structured rejection is discarded; ahead of anything else it fails closed',()=>{
+ const body=finding('Grok defect.','b.js:2')+'\\n@@VERDICT@@: REQUEST_CHANGES';
+ const r=dual({grok:'reject:I will look at the files first.\\n\\n'+body});
+ assert.equal(r.verdict,'REQUEST_CHANGES');assert.equal(core.qaFindings(r.result)[0].evidence,'Grok defect.');assert.ok(r.passes[1].preamble_chars_discarded>0);
+ const bad=dual({grok:'reject:I will look.\\nDifferent body.\\n@@FINDINGS@@ '+JSON.stringify({version:1,findings:[{evidence:'Grok defect.',refs:[]}]})+'\\n@@VERDICT@@: REQUEST_CHANGES'});
+ assert.equal(bad.is_error,true);assert.equal(bad.error,'invalid_review_verdict');
 });

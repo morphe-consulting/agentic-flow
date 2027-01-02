@@ -59,14 +59,23 @@ Subagent pacing (owner rule, 2026-10-17): end every brief you give a subagent,
 background task, helper agent or workflow-script agent with this exact sentence:
 "Time matters here: do not spend time that can be avoided, and the earlier a correct result is obtained, the better."
 It applies to exploration, research, extraction and implementation lanes. It does
-not apply to the independent Codex/Astra QA review or to the double-blind
+not apply to the independent Codex and Grok QA reviews or to the double-blind
 grooming passes, which stay thorough.
 
-Independent QA prefers a NEW Codex session using the newest sol model at high effort (the owner's default since 2026-12-23; a machine may choose another tier),
-even when Codex wrote the implementation. A role switch in the developer session
-is not an independent review. If Codex is unavailable due to authentication, quota,
-or provider service failure, use a NEW Claude/Opus high-effort review session.
-A rejection or malformed review never triggers provider switching. Use `agentic-flow qa <output.json> <prompt>`;
+Independent QA is two blind, read-only passes over the same prompt: a NEW Codex session using the newest sol model at high effort
+(the owner's default since 2026-12-23; a machine may choose another tier) and a NEW Grok session (`grok-4.7`, high effort), even
+when either wrote the implementation. Neither pass sees the other's output. Overall APPROVE needs both to approve; HALT_REWORK beats
+REQUEST_CHANGES, and the halt reason is chosen by priority safety, uncertain_effects, owner_decision, budget. The combined result keeps
+every finding from both rejections in one findings line, and the receipt records each pass (`passes`: provider, model, verdict, result,
+usage, fallback_reason). A role switch in the developer session is not an independent review. If one provider is unavailable due to
+authentication, quota, a missing install or sandbox prerequisite, or provider service failure, use a NEW Claude/Opus high-effort review
+session for THAT pass only (`fallback_reason` `codex_unavailable` or `grok_unavailable`). A rejection, malformed or non-completed review
+never triggers provider switching and is never an approval; a failed Codex pass ends the review before Grok runs.
+Grok runs as `grok --prompt-file <file> --sandbox read-only --always-approve --output-format json --no-memory --disable-web-search
+--no-subagents -m grok-4.7 --reasoning-effort high` (overrides `GROK_MODEL_VERIFY`, `GROK_EFFORT_VERIFY`, binary `EXECUTABLE_GROK_BIN`);
+it counts only on exit 0 with `stopReason` `end_turn`. Its read-only sandbox needs bubblewrap on Linux and still allows writes under
+`/tmp`, so a project under a temporary directory is reviewed by Claude for that pass. Grok may discover project hooks, MCP servers and
+plugins; review only repositories you trust. Use `agentic-flow qa <output.json> <prompt>`;
 include the project root, exact base/head (or uncommitted scope), acceptance criteria,
 test evidence, and rework count. Run from the project directory. This runner is
 read-only and never resumes an existing session. Reviewers do not implement fixes,
@@ -91,8 +100,11 @@ Planning cannot implement, weaken tests, authorize merge/release or answer owner
 ## Double-blind grooming and evidence
 
 After native BMAD readiness, run two fresh isolated grooming sessions on the same
-story and project facts. Run one on Claude and one on Codex (owner rule, 2026-12-17), so
-the two estimates come from different models. Neither receives the other's estimate, reasoning, or
+story and project facts. Run one on Codex and one on Grok (owner rule, 2026-12-28; replaces Claude + Codex), so
+the two estimates come from different models. Commands (run from the project, prompt in a file outside it):
+Codex `codex --ask-for-approval never exec --model <sol> -c model_reasoning_effort="high" --sandbox read-only --skip-git-repo-check --output-last-message <out> - < <prompt>`;
+Grok `grok --prompt-file <prompt> --sandbox read-only --always-approve --output-format json --no-memory --disable-web-search --no-subagents -m grok-4.7 --reasoning-effort high > <out.json>`
+(the estimate is the `text` field). Claude replaces a pass only when that provider is unavailable. Neither receives the other's estimate, reasoning, or
 session history. Keep their outputs outside the project and withhold both from
 subsequent prompts until both passes finish. Reconcile only afterward using
 checkable codebase evidence; never average ordinal estimates. Record both passes,

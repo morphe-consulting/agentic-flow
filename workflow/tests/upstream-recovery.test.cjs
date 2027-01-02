@@ -26,7 +26,7 @@ test('ordinary third review cannot override pending reconciliation or a prior ha
 test('real QA JSON result includes typed reason without launching any provider process',()=>{
  const fs=require('node:fs'),path=require('node:path'),source=fs.readFileSync(require.resolve('../qa-runner.cjs'),'utf8').replace(/^#![^\n]*\n/,'');
  for(const [marker,expected] of [['budget','budget'],['safety','safety'],['owner_decision','owner_decision'],['uncertain_effects','uncertain_effects'],['wrong',null]]){
-  const module={exports:{}};const inject=name=>name==='node:child_process'?{spawnSync:(_bin,args)=>{fs.writeFileSync(args[args.indexOf('--output-last-message')+1],`findings\n@@HALT_REASON@@: ${marker}\n@@VERDICT@@: HALT_REWORK`);return {status:0,stdout:JSON.stringify({type:'turn.completed'})+'\n'};}}:name==='./terminal/core.cjs'?core:require(name);
+  const module={exports:{}};const inject=name=>name==='node:child_process'?{spawnSync:(_bin,args)=>{if(args.includes('--prompt-file'))return {status:0,stdout:JSON.stringify({text:'@@VERDICT@@: APPROVE',stopReason:'end_turn'})};fs.writeFileSync(args[args.indexOf('--output-last-message')+1],`findings\n@@HALT_REASON@@: ${marker}\n@@VERDICT@@: HALT_REWORK`);return {status:0,stdout:JSON.stringify({type:'turn.completed'})+'\n'};}}:name==='./terminal/core.cjs'?core:require(name);
   new Function('require','module','exports',source)(inject,module,module.exports);const result=module.exports.review('synthetic local review',{});assert.equal(result.is_error,expected===null);if(expected)assert.equal(result.haltReason,expected);
  }
 });

@@ -163,6 +163,9 @@ TOOLS = {
     },
 }
 TOOLS["reviewer_model"] = {k: TOOLS["builder_model"][k] for k in ("codex", "claude", "gemini")}
+TOOLS["reviewer_model"]["grok"] = {"label": "Grok (xAI Grok CLI)", "cli": "grok", "install": {"npm": ["npm install -g @xai-official/grok"]},
+                                   "login": "grok login", "link": "https://docs.x.ai/build/overview",
+                                   "note": "second blind reviewer next to Codex; on Linux the read-only sandbox needs bubblewrap"}
 
 # Shared CLIs some tools rely on.
 CLIS["az"] = {"label": "Azure CLI (with the azure-devops extension)", "cli": "az",
