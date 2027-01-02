@@ -38,9 +38,12 @@ bot as draft PRs.
 ## Defaults
 
 - Both Claude and Codex can implement.
-- Independent code QA uses a fresh, read-only Codex session: the newest sol model, high effort (`afp workflow models` changes it).
-- QA falls back to a fresh Claude/Opus high-effort review only when Codex is unavailable.
-  Rejections and malformed reviews never trigger provider switching.
+- Independent code QA is two blind, read-only passes: a fresh Codex session (newest sol model, high effort; `afp workflow models`
+  changes it) and a fresh Grok session (`grok-4.7`, high effort; `GROK_MODEL_VERIFY` / `GROK_EFFORT_VERIFY` override). Both must approve.
+  The receipt keeps each pass in `passes`. Grok needs the `grok` CLI signed in and, on Linux, bubblewrap.
+- Double-blind grooming is the same pair: one Codex and one Grok pass.
+- A pass falls back to a fresh Claude/Opus high-effort review only when its own provider is unavailable
+  (`codex_unavailable`, `grok_unavailable`). Rejections and malformed reviews never trigger provider switching.
 - Native BMAD loops use a separate Codex-first review stage with Claude availability fallback.
 - The work tracker is the authority on story status (owner decision, 2026-12-17). Local
   artifacts hold what to build and the evidence. Preserve historical data and each
@@ -314,7 +317,7 @@ MIT, copyright Morphe Consulting LLC: see [LICENSE](LICENSE). The BMAD Method co
 ## Names
 
 This workflow is part of agentic-flow. Its environment settings have agentic-flow names
-(`AGENTIC_FLOW_HOME`, `AGENTIC_FLOW_STATE_DIR`, `AGENTIC_FLOW_CODE_ROOT`, `AGENTIC_FLOW_CODEX_BIN`,
+(`AGENTIC_FLOW_HOME`, `AGENTIC_FLOW_STATE_DIR`, `AGENTIC_FLOW_CODE_ROOT`, `AGENTIC_FLOW_CODEX_BIN`, `AGENTIC_FLOW_GROK_BIN`,
 `AGENTIC_FLOW_CLAUDE_BIN`, `AGENTIC_FLOW_REVIEW_SESSION`, `AGENTIC_FLOW_TERMINAL_ACTIVE`); the
 `EXECUTABLE_*` names used elsewhere in this file still work and win when both are set. The full list is
 in `names.cjs`. Run it as `afp workflow <command>`.

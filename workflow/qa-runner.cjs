@@ -98,11 +98,11 @@ function verdict(text) {
   return markers.length === 1 && match ? match[1] : null;
 }
 function haltReason(text){return verdict(text)?String(text).trim().split(/\r?\n/).at(-2)?.match(/^@@HALT_REASON@@: (budget|safety|uncertain_effects|owner_decision)$/)?.[1]||null:null;}
-function failure(error, model, diagnostic = null) {
-  return {is_error:true, error, result:'', verdict:null, provider:'codex', model,
+function failure(error, model, diagnostic = null, provider = 'codex') {
+  return {is_error:true, error, result:'', verdict:null, provider, model,
     fallback_reason:null, ...(diagnostic ? {diagnostic} : {})};
 }
-function claudeReview(prompt,env,childEnv,deadline) {
+function claudeReview(prompt,env,childEnv,deadline,reason='codex_unavailable') {
   const chosen=reviewer('claude',env);
   const model=env.CLAUDE_MODEL_VERIFY||chosen.model||'opus';
   const effort=env.CLAUDE_EFFORT_VERIFY||chosen.effort||'high';
@@ -141,11 +141,11 @@ function claudeReview(prompt,env,childEnv,deadline) {
     if(diagnostic.retention==='none'){fs.rmSync(dir,{recursive:true,force:true});dir=null;}
   }
   const result={is_error:!ok,...(!ok?{error:'claude_review_failed'}:{}),result:ok?data.result.trim():'',verdict:ok?v:null,
-    haltReason:ok?haltReason(data.result):null,provider:'claude',model,fallback_reason:'codex_unavailable',usage:data?.usage||null,total_cost_usd:null,...(diagnostic?{diagnostic}:{})};
+    haltReason:ok?haltReason(data.result):null,provider:'claude',model,fallback_reason:reason,usage:data?.usage||null,total_cost_usd:null,...(diagnostic?{diagnostic}:{})};
   if(dir)pendingEvidence.set(result,dir);
   return result;
 }
-function review(prompt, env = process.env) {
+function codexReview(prompt, env = process.env) {
   const chosen = reviewer('codex',env);
   const model = env.CODEX_MODEL_VERIFY || chosen.model || reviewer.codexDefault(env);
   const effort = env.CODEX_EFFORT_VERIFY || chosen.effort || 'high';
@@ -193,6 +193,121 @@ function review(prompt, env = process.env) {
       fallback_reason:null,usage:completed.usage||null,total_cost_usd:null};
   } finally { if(!retainLast)fs.rmSync(dir,{recursive:true,force:true}); }
 }
+
+// Grok (xAI CLI) pass. Read-only sandbox needs bubblewrap on Linux and still permits writes under
+// /tmp, so a project under a temp directory is not protected: that pass is run by fresh Claude instead.
+const GROK_AVAILABILITY_STOPS=new Set(['rate_limit','authentication_failed','server_error']);
+function underTemp(dir){
+  if(process.platform!=='linux')return false;
+  const real=p=>{try{return fs.realpathSync(p);}catch{return p;}};
+  const here=real(dir);
+  return [os.tmpdir(),'/tmp','/var/tmp','/dev/shm'].map(real).some(t=>here===t||here.startsWith(t+path.sep));
+}
+// Grok's final text concatenates its narration between tool calls before the verdict block. When a structured
+// rejection is otherwise exact, drop only the text ahead of the evidence bodies (which must equal the findings).
+function grokFinal(text){
+  if(verdict(text))return {text,stripped:0};
+  const at=text.indexOf('@@FINDINGS@@ ');if(at<0)return null;
+  const line=text.slice(at).split(/\r?\n/)[0];let narrative;
+  try{narrative=JSON.parse(line.slice(13)).findings.map(f=>f.evidence).join('\n\n');}catch{return null;}
+  const pre=text.slice(0,at).replace(/\n+$/,'');
+  if(!narrative||!pre.endsWith(narrative))return null;
+  const start=pre.length-narrative.length,candidate=narrative+'\n'+text.slice(at);
+  return verdict(candidate)?{text:candidate,stripped:start}:null;
+}
+function grokReview(prompt,env,childEnv,deadline) {
+  const chosen=reviewer('grok',env);
+  const model=env.GROK_MODEL_VERIFY||chosen.model||'grok-4.7';
+  const effort=env.GROK_EFFORT_VERIFY||chosen.effort||'high';
+  const unavailable=detail=>{const r=claudeReview(prompt,env,childEnv,deadline,'grok_unavailable');r.fallback_detail=detail;return r;};
+  if(underTemp(process.cwd()))return unavailable('grok_sandbox_allows_tmp_writes_project_under_temp_dir');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'executable-qa-'));
+  const promptFile=path.join(dir,'prompt.txt'),last=path.join(dir,'last.txt');
+  let retain=false;
+  try {
+    fs.writeFileSync(promptFile,`${POSTURE}\n\n${PROTOCOL}\n\n${prompt}`,{mode:0o600});
+    // Project hooks/MCP/plugins discovered by Grok cannot be switched off by a flag in 1.0.122;
+    // the read-only sandbox, --no-subagents and --disable-web-search bound what a review session can do.
+    const run=spawnSync(env.EXECUTABLE_GROK_BIN||'grok',[
+      '--prompt-file',promptFile,'--sandbox','read-only','--always-approve','--output-format','json',
+      '--no-memory','--disable-web-search','--no-subagents','-m',model,'--reasoning-effort',effort
+    ],{cwd:process.cwd(),env:{...childEnv,EXECUTABLE_QA_SESSION:'1',AGENTIC_FLOW_REVIEW_SESSION:'1'},
+      encoding:'utf8',timeout:deadline*1000,maxBuffer:64*1024*1024});
+    if(run.error?.code==='ENOENT')return unavailable('grok_not_installed');
+    let data;try{data=JSON.parse((run.stdout||'').trim());}catch{
+      try{data=JSON.parse((run.stdout||'').trim().split(/\r?\n/).at(-1));}catch{}
+    }
+    const isObj=data&&typeof data==='object'&&!Array.isArray(data);
+    if(isObj&&GROK_AVAILABILITY_STOPS.has(data.stopReason))return unavailable('grok_'+data.stopReason);
+    if(!isObj&&!run.error){
+      const text=`${run.stderr||''}\n${run.stdout||''}`;
+      if(/bubblewrap|bwrap/i.test(text))return unavailable('grok_sandbox_requires_bubblewrap');
+      if(run.status!==0&&availability(text))return unavailable('grok_provider_unavailable');
+    }
+    if(!(isObj&&!run.error&&run.status===0&&data.stopReason==='end_turn'&&typeof data.text==='string'))
+      return failure('grok_review_failed',model,{exit_code:run.status,spawn_error_code:run.error?.code||null,stop_reason:isObj?String(data.stopReason??''):null},'grok');
+    const fin=grokFinal(data.text),v=fin&&verdict(fin.text);
+    if(!v){
+      retain=true;fs.writeFileSync(last,data.text,{mode:0o600});
+      const result=failure('invalid_review_verdict',model,outputDiagnostic(last),'grok');
+      retain=result.diagnostic.retention!=='none';if(retain)pendingEvidence.set(result,dir);return result;
+    }
+    return {is_error:false,result:fin.text.trim(),verdict:v,haltReason:haltReason(fin.text),provider:'grok',model,
+      fallback_reason:null,usage:data.usage||null,total_cost_usd:data.total_cost_usd??null,...(fin.stripped?{preamble_chars_discarded:fin.stripped}:{})};
+  } finally {if(!retain)fs.rmSync(dir,{recursive:true,force:true});}
+}
+
+const HALT_PRIORITY=['safety','uncertain_effects','owner_decision','budget'];
+function rejectionBodies(pass){
+  const {qaFindings}=require('./terminal/core.cjs');
+  const found=qaFindings(pass.result);
+  if(found)return found.map(f=>({evidence:f.evidence,refs:f.refs}));
+  // Legacy marker-free rejection: the narrative is the single defect body.
+  const body=pass.result.split(/\r?\n/).filter(x=>!x.startsWith('@@')).join('\n').trim().replaceAll('@@','');
+  return body?[{evidence:body,refs:[]}]:[];
+}
+// Overall approval needs every pass to approve; HALT_REWORK beats REQUEST_CHANGES. The combined text
+// is itself a valid protocol message (one findings line, one typed halt reason, one verdict).
+function combine(passes) {
+  const done=passes.filter(p=>!p.is_error&&p.verdict);
+  // Top-level provider/model/usage stay the first pass's (what single-reviewer consumers read); passes[] has every pass.
+  const base={provider:passes[0].provider,model:passes[0].model,
+    fallback_reason:passes.map(p=>p.fallback_reason).find(Boolean)||null,usage:passes[0].usage??null,total_cost_usd:null};
+  const bad=passes.find(p=>p.is_error||!p.verdict);
+  // A failed pass is the receipt's top level (as a single reviewer's failure always was); all passes stay recorded.
+  if(bad)return {...bad,passes:passes.map(receiptPass)};
+  const verdicts=done.map(p=>p.verdict);
+  const out={is_error:false,...base,passes:passes.map(receiptPass)};
+  if(verdicts.every(v=>v==='APPROVE'))return {...out,result:'@@VERDICT@@: APPROVE',verdict:'APPROVE',haltReason:null};
+  const rejecting=done.filter(p=>p.verdict!=='APPROVE');
+  const halted=rejecting.filter(p=>p.verdict==='HALT_REWORK');
+  const v=halted.length?'HALT_REWORK':'REQUEST_CHANGES';
+  let reason=null;
+  if(halted.length&&halted.every(p=>p.haltReason))reason=HALT_PRIORITY.find(r=>halted.some(p=>p.haltReason===r))||null;
+  const findings=rejecting.flatMap(rejectionBodies);
+  const tail=(reason?`@@HALT_REASON@@: ${reason}\n`:'')+`@@VERDICT@@: ${v}`;
+  const text=findings.length?`${findings.map(f=>f.evidence).join('\n\n')}\n@@FINDINGS@@ ${JSON.stringify({version:1,findings})}\n${tail}`:`Review rejected.\n${tail}`;
+  if(verdict(text)!==v)return {...out,is_error:true,error:'invalid_combined_review',result:'',verdict:null};
+  return {...out,result:text,verdict:v,haltReason:reason};
+}
+function receiptPass(p){
+  const r={provider:p.provider,model:p.model,verdict:p.verdict,result:p.result,usage:p.usage??null,fallback_reason:p.fallback_reason??null,is_error:!!p.is_error};
+  if(p.error)r.error=p.error;if(p.fallback_detail)r.fallback_detail=p.fallback_detail;if(p.preamble_chars_discarded)r.preamble_chars_discarded=p.preamble_chars_discarded;
+  return r;
+}
+// Two independent blind passes (each sees only the prompt, never the other's output), run in sequence.
+// A failed or malformed pass is never approval and never triggers switching; only availability failure
+// replaces that one pass with a fresh Claude session. A failed Codex pass ends the review before Grok runs.
+function review(prompt, env = process.env) {
+  const codex=codexReview(prompt,env);
+  const carry=(result,...from)=>{for(const p of from)if(pendingEvidence.has(p)&&!pendingEvidence.has(result))pendingEvidence.set(result,pendingEvidence.get(p));return result;};
+  if(codex.is_error)return carry(combine([codex]),codex);
+  const deadline=Number(env.LOOP_HARD_DEADLINE_SEC||600);
+  const childEnv=Object.fromEntries(Object.entries(env).filter(([key])=>
+    !key.startsWith('BMAD_LOOP_') && !['CODEX_THREAD_ID','CODEX_SESSION_ID','CLAUDECODE','CLAUDE_SESSION_ID'].includes(key)));
+  const grok=grokReview(prompt,env,childEnv,deadline);
+  return carry(combine([codex,grok]),codex,grok);
+}
 function main(args=process.argv.slice(2)) {
   const [out,input,filename]=args;
   if (!out) { console.error('Usage: qa-runner.cjs <output.json> <review prompt>'); return 2; }
@@ -221,5 +336,5 @@ function main(args=process.argv.slice(2)) {
   console.log(result.is_error?result.error:result.verdict);
   return result.is_error?1:result.verdict==='APPROVE'?0:3;
 }
-module.exports={review,verdict,haltReason,main};
+module.exports={review,combine,verdict,haltReason,main};
 if(require.main===module)process.exitCode=main();

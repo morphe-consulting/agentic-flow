@@ -76,7 +76,7 @@ defaults; press Enter to accept, or pick another from the numbered list.
    | API reference | Postman | Bruno, Insomnia, none |
    | Previews | Cloudflare | Vercel, Netlify, Render, Fly.io, none |
    | Model that builds | Claude | Codex, Gemini |
-   | Model that reviews | Codex | Claude, Gemini (must differ from the builder) |
+   | Model that reviews | Codex and Grok (two blind passes) | Claude, Gemini (must differ from the builder) |
    | Development tooling | the built-in workflow | BMAD Method on its own, none |
 
    The full list, with each tool's install commands and links, is in `setup/catalog.py`. Only the
@@ -285,8 +285,9 @@ You name a tier, not a version, so the newest model is used without changing any
   `afp config set models.reviewer.model astra`.
 
 `models.builder` and `models.reviewer` each hold a `model` and an `effort`. By default Claude builds
-and review runs in a new Codex session at high effort; a new Claude session reviews only when Codex
-is unavailable.
+and independent review runs as two blind passes, a new Codex session and a new Grok session at high effort, and
+both must approve; a new Claude session replaces a pass only when that pass's provider is unavailable.
+`GROK_MODEL_VERIFY`, `GROK_EFFORT_VERIFY` and `EXECUTABLE_GROK_BIN` tune the Grok pass.
 
 ## What it does not do
 

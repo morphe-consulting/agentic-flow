@@ -3,6 +3,15 @@
 What changed for someone who installs or updates. Decisions and their reasons are in
 `DECISIONS-2026-12-16.md`.
 
+## Unreleased
+
+**Grok as the second provider.** Independent review (`agentic-flow qa`) now runs two blind, read-only passes, one Codex and one
+Grok (`grok-4.7`, high effort), and approves only if both approve; HALT_REWORK beats REQUEST_CHANGES and findings from both
+rejections are merged. The receipt records each pass in `passes`. Double-blind grooming is now one Codex and one Grok pass
+(replacing Claude and Codex). Claude replaces a pass only when that provider is unavailable (`codex_unavailable`,
+`grok_unavailable`). Cloud sessions install Grok and bubblewrap, and `grok-signin` signs it in. `GROK_MODEL_VERIFY`,
+`GROK_EFFORT_VERIFY` and `EXECUTABLE_GROK_BIN` override the defaults. The terminal engine's own routing is unchanged.
+
 ## 2.1.0 (2026-12-23)
 
 **Releases.** A new install follows the `stable` branch, which moves only at a release. `afp update` says
